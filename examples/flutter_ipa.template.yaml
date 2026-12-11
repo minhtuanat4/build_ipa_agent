@@ -7,6 +7,7 @@ network:
   mode: local_only
   allow_loopback: true
 local_ai:
+  model: qwen2.5:7b
   local_only_attested: false  # Set true only after securing your local Ollama server.
 vision:
   provider: ollama
@@ -18,6 +19,7 @@ execution:
   require_start_confirmation: true
 flutter_ipa:
   project_path: /absolute/path/to/flutter/project
+  main_file: main_prod.dart
   bundle_display_name: Your App
   product_bundle_identifier: com.example.app
   provisioning_profile_specifier: Your Ad Hoc Profile

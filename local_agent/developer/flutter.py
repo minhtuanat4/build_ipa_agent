@@ -21,7 +21,8 @@ def definition(parameters):
     spec = yaml.safe_load(WORKFLOW_PATH.read_text())
     steps = spec['steps']
     return Task(name=spec['name'], timeout=5400, max_steps=100,
-                variables={'flutter_ipa':parameters.model_dump()}, steps=steps)
+                variables={'flutter_ipa':parameters.model_dump(), 'project_path':parameters.project_path,
+                           'main_file':parameters.main_file}, steps=steps)
 
 
 class FlutterBuild:
@@ -213,6 +214,19 @@ class FlutterBuild:
         def update() -> dict:
             return self.files.update()
 
+        @registry.register('file.update_main_configuration', 'Back up and update Flutter main environment expressions', risk='input', timeout=240)
+        def update_main_configuration(project_path: str, main_file: str) -> dict:
+            if project_path != self.parameters.project_path or main_file != self.parameters.main_file:
+                raise AgentError('Main configuration arguments differ from authorized Flutter settings')
+            from ..optional.ollama import OllamaClient
+            from ..safety import OfflinePolicy
+            from .flutter_main import update_main_configuration as apply_main
+            settings = self.config.local_ai.model_copy(update={
+                'model': self.config.local_ai.model or self.config.vision.model,
+                'timeout': max(self.config.local_ai.timeout, 180)})
+            client = OllamaClient(settings, OfflinePolicy(self.config.network))
+            return apply_main(self.files, client, self.context.guard)
+
         @registry.register('file.remove_pod_lock', 'Back up and delete only the authorized Podfile.lock', risk='input')
         def remove() -> dict:
             relative = 'ios/Podfile.lock'
@@ -237,5 +251,5 @@ class FlutterBuild:
         # Only these registered local handlers can attest their own checked outputs.
         from dataclasses import replace
         for name in ('workspace.validate','app.open_workspace','terminal.open','terminal.execute_and_monitor',
-                     'file.update_flutter_configuration','file.remove_pod_lock','artifact.verify_ipa'):
+                     'file.update_flutter_configuration','file.update_main_configuration','file.remove_pod_lock','artifact.verify_ipa'):
             registry._tools[name] = replace(registry.get(name), verification='structured_local_result')

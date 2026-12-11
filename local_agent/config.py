@@ -34,7 +34,7 @@ class LocalAIConfig(Model):
     enabled: bool = False
     endpoint: str = "http://127.0.0.1:11434"
     model: str | None = None
-    timeout: float = Field(default=10, gt=0, le=60)
+    timeout: float = Field(default=10, gt=0, le=300)
     # Required acknowledgement: the separately managed Ollama service is local-only.
     local_only_attested: bool = False
 

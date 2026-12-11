@@ -9,6 +9,7 @@ steps:
   - {id: git_fetch, tool: terminal.execute_and_monitor, arguments: {command_id: git_fetch}}
   - {id: git_pull, tool: terminal.execute_and_monitor, arguments: {command_id: git_pull}}
   - {id: update_configuration, tool: file.update_flutter_configuration}
+  - {id: update_main_configuration, tool: file.update_main_configuration, arguments: {project_path: '${project_path}', main_file: '${main_file}'}}
   - {id: flutter_clean, tool: terminal.execute_and_monitor, arguments: {command_id: flutter_clean}}
   - {id: flutter_pub_get, tool: terminal.execute_and_monitor, arguments: {command_id: flutter_pub_get}}
   - {id: remove_pod_lock, tool: file.remove_pod_lock}

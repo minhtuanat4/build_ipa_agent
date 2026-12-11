@@ -80,7 +80,7 @@ class SafetyPolicy:
         return (self.config.features.developer_automation.enabled
                 and active_application == 'Terminal'
                 and tool.name in {'terminal.open', 'terminal.execute_and_monitor',
-                                  'file.update_flutter_configuration', 'file.remove_pod_lock',
+                                  'file.update_flutter_configuration', 'file.update_main_configuration', 'file.remove_pod_lock',
                                   'artifact.verify_ipa', 'workspace.validate'})
 
     def validate(self, tool, arguments, *, active_application=None, target=None, dry_run=False):

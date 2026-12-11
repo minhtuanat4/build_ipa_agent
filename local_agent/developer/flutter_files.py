@@ -16,6 +16,7 @@ from ..errors import AgentError
 
 class FlutterParameters(Model):
     project_path: str
+    main_file: str = Field(pattern=r'^main_(?:alpha|beta|prod)\.dart$')
     bundle_display_name: str = Field(min_length=1, max_length=100)
     product_bundle_identifier: str = Field(pattern=r'^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$')
     provisioning_profile_specifier: str = Field(min_length=1, max_length=200)

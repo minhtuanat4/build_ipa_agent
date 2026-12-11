@@ -36,6 +36,10 @@
 !/examples/*.py
 !/examples/*.template.yaml
 
+!/tests/
+/tests/*
+!/tests/test_flutter_main.py
+
 # Local or sensitive material stays ignored even if a new path is added later.
 **/.env
 **/.env.*

@@ -74,10 +74,13 @@ class OllamaClient:
             raise SafetyViolation("The model lacks local model metadata")
         self.checked_model = True
 
-    def decide(self, messages, schema, guard=None):
+    def decide(self, messages, schema, guard=None, max_tokens=1024, think=None):
         self.ensure_model(guard)
-        data = self.request("/api/chat", {"model": self.settings.model, "messages": messages,
-            "stream": False, "format": schema, "options": {"temperature": 0, "num_predict": 1024}}, guard)
+        body = {"model": self.settings.model, "messages": messages,
+            "stream": False, "format": schema, "options": {"temperature": 0, "num_predict": max_tokens}}
+        if think is not None:
+            body['think'] = think
+        data = self.request("/api/chat", body, guard)
         content = data.get("message", {}).get("content")
         if not isinstance(content, str):
             raise AgentError("Missing structured local model response")
