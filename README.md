@@ -185,3 +185,4 @@ The additive VS Code workflow is available as `flutter_build_ipa_adhoc` (also
 See [Flutter setup, commands and limitations](docs/FLUTTER_IPA.md) before live use.
 It uses the existing runtime and local OCR, with explicit developer-network
 permission and confirmation. No actual IPA build has been verified yet.
+# build_ipa_agent
