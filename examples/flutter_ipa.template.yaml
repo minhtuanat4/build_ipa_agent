@@ -1,0 +1,24 @@
+features:
+  developer_automation:
+    enabled: true
+agent:
+  timeout: 5400
+network:
+  mode: local_only
+  allow_loopback: true
+local_ai:
+  local_only_attested: false  # Set true only after securing your local Ollama server.
+vision:
+  provider: ollama
+  model: qwen3-vl:4b
+ocr:
+  enabled: false
+  required: false
+execution:
+  require_start_confirmation: true
+flutter_ipa:
+  project_path: /absolute/path/to/flutter/project
+  bundle_display_name: Your App
+  product_bundle_identifier: com.example.app
+  provisioning_profile_specifier: Your Ad Hoc Profile
+  allow_developer_network: true

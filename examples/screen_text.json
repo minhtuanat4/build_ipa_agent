@@ -1,0 +1,9 @@
+{
+  "name": "Find text locally",
+  "variables": {"target": "Welcome"},
+  "steps": [
+    {"id": "capture", "tool": "screen.capture"},
+    {"id": "find", "tool": "screen.find_text", "arguments": {"text": "${target}", "exact": false}, "save_as": "matches"}
+  ],
+  "success_criteria": [{"type": "text_exists", "value": "${target}"}]
+}

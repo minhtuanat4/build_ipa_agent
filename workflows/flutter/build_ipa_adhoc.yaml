@@ -1,0 +1,18 @@
+id: flutter_build_ipa_adhoc
+name: Flutter Ad Hoc IPA Build
+version: 1.0.0
+aliases: [build ipa, build adhoc ipa, build flutter ipa, build production ipa]
+steps:
+  - {id: validate_workspace, tool: workspace.validate}
+  - {id: open_terminal_app, tool: app.open_workspace}
+  - {id: open_terminal, tool: terminal.open}
+  - {id: git_fetch, tool: terminal.execute_and_monitor, arguments: {command_id: git_fetch}}
+  - {id: git_pull, tool: terminal.execute_and_monitor, arguments: {command_id: git_pull}}
+  - {id: update_configuration, tool: file.update_flutter_configuration}
+  - {id: flutter_clean, tool: terminal.execute_and_monitor, arguments: {command_id: flutter_clean}}
+  - {id: flutter_pub_get, tool: terminal.execute_and_monitor, arguments: {command_id: flutter_pub_get}}
+  - {id: remove_pod_lock, tool: file.remove_pod_lock}
+  - {id: pod_install, tool: terminal.execute_and_monitor, arguments: {command_id: pod_install}}
+  - {id: build_ipa, tool: terminal.execute_and_monitor, arguments: {command_id: build_ipa}}
+
+  - {id: verify_ipa, tool: artifact.verify_ipa}

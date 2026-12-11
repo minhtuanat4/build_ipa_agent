@@ -1,0 +1,17 @@
+{
+  "name": "Conditional navigation",
+  "timeout": 30,
+  "max_steps": 10,
+  "steps": [
+    {
+      "id": "check_login",
+      "condition": {"type": "element_exists", "selector": {"text": "Login"}},
+      "on_true": [
+        {"tool": "ui.click_element", "arguments": {"text": "Login"}, "expected_result": {"type": "text_exists", "value": "Welcome"}}
+      ],
+      "on_false": [
+        {"tool": "system.wait", "arguments": {"seconds": 1}}
+      ]
+    }
+  ]
+}

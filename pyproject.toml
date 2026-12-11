@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "offline-local-agent"
+version = "1.0.0"
+description = "Offline-first, deterministic macOS computer automation"
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2.8,<3", "typer>=0.12,<1", "rich>=13", "PyYAML>=6", "Pillow>=10", "mss>=10", "numpy>=2", "opencv-python-headless>=4.10", "PyAutoGUI>=0.9.54", "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'", "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'", "pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'", "pyobjc-framework-Vision>=10; sys_platform == 'darwin'"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+tesseract = ["pytesseract>=0.3.13"]
+# Ollama integration uses only the Python standard library; no SDK or model is required.
+local-ai = []
+
+[project.scripts]
+local-agent = "local_agent.cli:app"
+
+[tool.setuptools.packages.find]
+include = ["local_agent*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["integration: opt-in real macOS desktop tests"]

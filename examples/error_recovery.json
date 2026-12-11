@@ -1,0 +1,15 @@
+{
+  "name": "Try identifier then visible text",
+  "timeout": 30,
+  "max_steps": 10,
+  "steps": [
+    {
+      "id": "find_retry",
+      "tool": "ui.find_element",
+      "arguments": {"identifier": "retry-button"},
+      "retry": {"max_retries": 2, "delay": 0.5, "backoff": 2},
+      "alternative": {"tool": "ui.find_element", "arguments": {"text": "Retry", "source": "ocr"}},
+      "on_error": [{"tool": "task.fail"}]
+    }
+  ]
+}

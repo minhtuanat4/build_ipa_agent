@@ -1,0 +1,10 @@
+agent:
+  default_engine: local_ai
+network:
+  mode: local_only
+  allow_loopback: true
+local_ai:
+  enabled: true
+  endpoint: http://127.0.0.1:11434
+  model: REPLACE_WITH_AN_INSTALLED_LOCAL_MODEL
+  local_only_attested: false

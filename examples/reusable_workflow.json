@@ -1,0 +1,9 @@
+{
+  "name": "Bounded reusable workflow",
+  "variables": {"application": "Calculator"},
+  "steps": [
+    {"id":"open", "tool":"app.open", "arguments":{"name":"${application}"}},
+    {"id":"poll", "depends_on":["open"], "repeat":3, "while_condition":{"type":"text_not_exists","value":"1000"}, "steps":[{"call":"pause"}]}
+  ],
+  "workflows": {"pause":[{"tool":"system.wait","arguments":{"seconds":0.25}}]}
+}
