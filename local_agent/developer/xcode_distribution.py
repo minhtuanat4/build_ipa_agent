@@ -289,7 +289,6 @@ class Distribution:
             self.click(option, 'release_testing')
         finally:
             self.computer.mouse.move_mouse(previous_position.x, previous_position.y)
-        self.guard.wait(self.settings.ui_poll_interval)
         result = self.ui('methods', 'Verify Release Testing selected and locate enabled Distribute button.', 'release_testing', target='distribute')
         # Durable marker prevents replay after a lost click result.
         try:

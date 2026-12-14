@@ -19,7 +19,9 @@ ALIASES = {'flutter_build_ipa_adhoc','build ipa','build adhoc ipa','build flutte
 def definition(parameters):
     import yaml
     spec = yaml.safe_load(WORKFLOW_PATH.read_text())
-    steps = [step for step in spec['steps'] if (parameters.xcode_distribution.status if step['tool'].startswith('xcode.') else parameters.build_ipa.status)]
+    steps = [step for step in spec['steps'] if (
+        parameters.xcode_distribution.status if step['tool'].startswith('xcode.') else
+        parameters.build_ipa.status and getattr(parameters.build_ipa, step['id'], True))]
     return Task(name=spec['name'], timeout=5400, max_steps=100,
                 variables={'flutter_ipa':parameters.model_dump(), 'project_path':parameters.project_path,
                            'main_file':parameters.main_file}, steps=steps)

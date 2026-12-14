@@ -20,6 +20,14 @@ execution:
 flutter_ipa:
   build_ipa:
     status: true
+    git_fetch: true
+    git_pull: true
+    update_configuration: true
+    update_main_configuration: true
+    flutter_clean: true
+    flutter_pub_get: true
+    remove_pod_lock: true
+    pod_install: true
   xcode_distribution:
     status: true
     distribution_poll_interval: 80
@@ -31,4 +39,5 @@ flutter_ipa:
   bundle_display_name: Your App
   product_bundle_identifier: com.example.app
   provisioning_profile_specifier: Your Ad Hoc Profile
+  code_sign_identity: iPhone Distribution
   allow_developer_network: true

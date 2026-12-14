@@ -17,6 +17,14 @@ from ..errors import AgentError
 
 class BuildSettings(Model):
     status: StrictBool = True
+    git_fetch: StrictBool = True
+    git_pull: StrictBool = True
+    update_configuration: StrictBool = True
+    update_main_configuration: StrictBool = True
+    flutter_clean: StrictBool = True
+    flutter_pub_get: StrictBool = True
+    remove_pod_lock: StrictBool = True
+    pod_install: StrictBool = True
 
 
 class DistributionSettings(BuildSettings):
@@ -49,6 +57,7 @@ class FlutterParameters(Model):
     bundle_display_name: str | None = Field(default=None, min_length=1, max_length=100)
     product_bundle_identifier: str | None = Field(default=None, pattern=r'^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$')
     provisioning_profile_specifier: str | None = Field(default=None, min_length=1, max_length=200)
+    code_sign_identity: str | None = Field(default=None, pattern=r'^iPhone (?:Developer|Distribution)$')
     offline_pub: bool = False
     allow_developer_network: bool = False
     build_timeout: int = Field(default=3600, ge=1, le=7200)
@@ -182,6 +191,8 @@ class FileController:
         settings = objects[release[0]]['buildSettings']
         desired = {'PRODUCT_BUNDLE_IDENTIFIER[sdk=iphoneos*]':self.parameters.product_bundle_identifier,
                    'PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]':self.parameters.provisioning_profile_specifier}
+        if self.parameters.code_sign_identity:
+            desired['CODE_SIGN_IDENTITY[sdk=iphoneos*]'] = self.parameters.code_sign_identity
         if not all(key in settings for key in desired):
             raise AgentError('Required conditional Release signing keys are missing')
         original = pbx.read_bytes()
