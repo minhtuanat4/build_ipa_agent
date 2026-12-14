@@ -81,7 +81,7 @@ class SafetyPolicy:
                 and active_application == 'Terminal'
                 and tool.name in {'terminal.open', 'terminal.execute_and_monitor',
                                   'file.update_flutter_configuration', 'file.update_main_configuration', 'file.remove_pod_lock',
-                                  'artifact.verify_ipa', 'workspace.validate'})
+                                  'artifact.verify_ipa', 'xcode.open_xcode_archive', 'workspace.validate'})
 
     def validate(self, tool, arguments, *, active_application=None, target=None, dry_run=False):
         if tool.name.startswith("app.") and "name" in arguments:

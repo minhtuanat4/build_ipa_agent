@@ -18,6 +18,14 @@ ocr:
 execution:
   require_start_confirmation: true
 flutter_ipa:
+  build_ipa:
+    status: true
+  xcode_distribution:
+    status: true
+    distribution_poll_interval: 80
+    distribution_timeout: 1800
+    ui_poll_interval: 2
+    ui_timeout: 120
   project_path: /absolute/path/to/flutter/project
   main_file: main_prod.dart
   bundle_display_name: Your App

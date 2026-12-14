@@ -39,6 +39,7 @@
 !/tests/
 /tests/*
 !/tests/test_flutter_main.py
+!/tests/test_xcode_distribution.py
 
 # Local or sensitive material stays ignored even if a new path is added later.
 **/.env

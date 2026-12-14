@@ -56,7 +56,7 @@ class Task(Model):
     objective: str = ""
     timeout: float = Field(default=120, gt=0, le=86400)
     max_steps: int = Field(default=100, ge=1, le=10000)
-    steps: list[Step] = Field(min_length=1, max_length=1000)
+    steps: list[Step] = Field(max_length=1000)
     variables: dict[str, Any] = Field(default_factory=dict)
     workflows: dict[str, list[Step]] = Field(default_factory=dict)
     success_criteria: list[Condition] = Field(default_factory=list)
@@ -64,6 +64,13 @@ class Task(Model):
 
     @model_validator(mode="after")
     def references(self):
+        if not self.steps:
+            flutter = self.variables.get('flutter_ipa')
+            if not isinstance(flutter, dict) or not all(
+                isinstance(flutter.get(section), dict) and flutter[section].get('status') is False
+                for section in ('build_ipa', 'xcode_distribution')
+            ):
+                raise ValueError('Task requires at least one step')
         seen = set()
         def visit(nodes, depth=0):
             if depth > 30:

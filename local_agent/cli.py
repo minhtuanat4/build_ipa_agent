@@ -111,7 +111,19 @@ def run(instruction: Optional[str] = typer.Argument(None), task: Optional[Path] 
                     values[key] = json.loads(value)
                 except json.JSONDecodeError:
                     values[key] = value
+            from .developer.flutter_files import BuildSettings, DistributionSettings
+            build = BuildSettings.model_validate(values.get('build_ipa', {}))
+            distribution = DistributionSettings.model_validate(values.get('xcode_distribution', {}))
+            if not build.status and not distribution.status:
+                from .sessions import write_private
+                from .models import uid
+                summary = {'status': 'COMPLETED', 'sections': {'build_ipa': 'SKIPPED', 'xcode_distribution': 'SKIPPED'}, 'actions': []}
+                write_private(Path(settings.reporting.output_directory)/uid()/'flutter'/'build.json', summary)
+                console.print_json(json.dumps(summary))
+                return
             required = ("project_path", "bundle_display_name", "product_bundle_identifier", "provisioning_profile_specifier")
+            if not build.status:
+                required = ('project_path', 'product_bundle_identifier')
             for key in required:
                 if not values.get(key):
                     if dry_run and not interactive_inputs:
@@ -124,6 +136,9 @@ def run(instruction: Optional[str] = typer.Argument(None), task: Optional[Path] 
                 console.print("Plan: open native macOS Terminal; create a dedicated window; cd to project and verify pwd; git fetch; git pull --ff-only; edit Release.xcconfig and Runner Release signing; fvm flutter clean; fvm flutter pub get; delete ios/Podfile.lock; wait 1.5s; pod install; fvm flutter build ipa --export-method ad-hoc; verify build/ios/ipa.")
                 return
             parameters = FlutterParameters.model_validate(values)
+            if dry_run and not build.status:
+                console.print_json(json.dumps({'build_ipa': 'SKIPPED', 'steps': [s.id for s in flutter_definition(parameters).steps]}))
+                return
             if dry_run:
                 from .developer.flutter_files import FileController
                 console.print_json(json.dumps(FileController(parameters, Path("artifacts/preview")).validate(), ensure_ascii=False))

@@ -327,6 +327,11 @@ class MacOSComputerController(ComputerController):
         app = self._find_app(name)
         return self._app_info(app) if app else None
 
+    def open_archive(self, path):
+        import subprocess
+        self._check()
+        subprocess.run(['/usr/bin/open', str(path)], check=True, timeout=10)
+
     def open_application(self, name):
         self._check()
         # Argument vector, no shell or interpolated AppleScript.
@@ -419,6 +424,113 @@ class MacOSComputerController(ComputerController):
     def _attribute(self, element, attribute):
         code, value = self.AX.AXUIElementCopyAttributeValue(element, attribute, None)
         return value if code == 0 else None
+
+    def focused_sheet_frame(self, window):
+        """Return the attached sheet's desktop frame when AX exposes exactly one."""
+        if self.get_active_window() != window:
+            return None
+        root = self.AX.AXUIElementCreateApplication(window['pid'])
+        focused = self._attribute(root, 'AXFocusedWindow')
+        if focused is None:
+            return None
+        if self._attribute(focused, 'AXRole') == 'AXSheet':
+            return self._archive_control_frame(focused)
+        sheets = self._attribute(focused, 'AXSheets') or []
+        if not sheets:
+            sheets = [child for child in self._attribute(focused, 'AXChildren') or []
+                      if self._attribute(child, 'AXRole') == 'AXSheet']
+        return self._archive_control_frame(sheets[0]) if len(sheets) == 1 else None
+
+    def distribution_method_option(self, window, label):
+        if self.get_active_window() != window:
+            raise AgentError('Xcode method sheet lost focus')
+        root = self.AX.AXUIElementCreateApplication(window['pid'])
+        focused = self._attribute(root, 'AXFocusedWindow')
+        pending = [focused] if focused is not None else []
+        matches = []
+        while pending:
+            self.guard.check()
+            node = pending.pop()
+            labels = [str(self._attribute(node, key) or '') for key in
+                      ('AXTitle', 'AXDescription', 'AXValue')]
+            if label in labels and self._attribute(node, 'AXEnabled') is not False:
+                matches.append(node)
+            pending.extend(self._attribute(node, 'AXChildren') or [])
+        if len(matches) != 1:
+            raise AgentError('Cannot uniquely locate Release Testing in Xcode method sheet')
+        return self._archive_control_frame(matches[0])
+
+    def distribute_app_button(self, window, label='Distribute App'):
+        if self.get_active_window() != window:
+            raise AgentError('Organizer focus changed before locating Distribute App')
+        root = self.AX.AXUIElementCreateApplication(window['pid'])
+        focused = self._attribute(root, 'AXFocusedWindow')
+        pending = [focused] if focused is not None else []
+        matches = []
+        while pending:
+            self.guard.check()
+            node = pending.pop()
+            role = self._attribute(node, 'AXRole')
+            if role == 'AXButton':
+                labels = [self._attribute(node, key) for key in ('AXTitle', 'AXDescription')]
+                if label in labels and self._attribute(node, 'AXEnabled'):
+                    matches.append(node)
+            elif role not in ('AXTable', 'AXOutline'):
+                pending.extend(self._attribute(node, 'AXChildren') or [])
+        if len(matches) != 1:
+            raise AgentError(f'Cannot uniquely locate enabled {label} button in Organizer')
+        return self._archive_control_frame(matches[0])
+
+    def first_archive_cell(self, expected_window, require_selected=False):
+        """Find row zero in the focused Organizer archive table by its columns."""
+        if self.get_active_window() != expected_window:
+            raise AgentError('Organizer focus changed before archive row inspection')
+        ax = self.AX
+        root = ax.AXUIElementCreateApplication(expected_window['pid'])
+        focused = self._attribute(root, 'AXFocusedWindow')
+        pending = [focused] if focused is not None else []
+        matches = []
+        visited = 0
+        while pending:
+            self.guard.check()
+            visited += 1
+            if visited > 3000:
+                raise AgentError('Cannot uniquely identify the archive table')
+            node = pending.pop()
+            role = self._attribute(node, 'AXRole')
+            if role in ('AXTable', 'AXOutline'):
+                columns = self._attribute(node, 'AXColumns') or []
+                headers = []
+                for column in columns:
+                    header = self._attribute(column, 'AXHeader')
+                    label = self._attribute(header, 'AXTitle') if header is not None else None
+                    headers.append(str(label or self._attribute(column, 'AXTitle') or '').strip().casefold())
+                if 'name' in headers and 'version' in headers:
+                    rows = self._attribute(node, 'AXRows') or []
+                    if rows:
+                        matches.append((rows[0], headers.index('name')))
+                continue
+            pending.extend(self._attribute(node, 'AXChildren') or [])
+        if len(matches) != 1:
+            raise AgentError('Cannot uniquely identify the Organizer archive table by Name and Version')
+        row, column_index = matches[0]
+        if require_selected and not self._attribute(row, 'AXSelected'):
+            raise AgentError('Organizer has not selected the first archive row')
+        cells = self._attribute(row, 'AXChildren') or []
+        cell = cells[column_index] if column_index < len(cells) else row
+        return self._archive_control_frame(cell)
+
+    def _archive_control_frame(self, cell):
+        ax = self.AX
+        position = self._attribute(cell, 'AXPosition')
+        size = self._attribute(cell, 'AXSize')
+        if position is None or size is None:
+            raise AgentError('Organizer control has no accessible frame')
+        ok, origin = ax.AXValueGetValue(position, ax.kAXValueCGPointType, None)
+        valid, extent = ax.AXValueGetValue(size, ax.kAXValueCGSizeType, None)
+        if not ok or not valid or extent.width <= 0 or extent.height <= 0:
+            raise AgentError('Organizer control has an invalid frame')
+        return Rect(x=origin.x, y=origin.y, width=extent.width, height=extent.height)
 
     def inspect_elements(self):
         if not self.permissions()["accessibility"]:

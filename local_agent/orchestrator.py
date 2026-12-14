@@ -40,6 +40,9 @@ class AgentOrchestrator:
             context.transition(State.RUNNING)
             if self.extension:
                 self.extension.start(context)
+            if not task.steps:
+                context.transition(State.COMPLETED)
+                return context
             if self.executor.dry_run:
                 self._dry_run(context)
                 context.transition(State.COMPLETED)
@@ -52,7 +55,9 @@ class AgentOrchestrator:
             while not context.is_terminal():
                 # Completion itself does not consume an action slot.
                 context.guard.check()
-                context.update_observation(self.observer.observe())
+                previous = self.executor.last_result
+                if previous is None or previous.tool != 'xcode.select_release_testing':
+                    context.update_observation(self.observer.observe())
                 decision = self.decision_engine.decide(context)
                 if decision.status == "complete":
                     if not self.verifier.task_verified(context):
@@ -137,7 +142,8 @@ class AgentOrchestrator:
             context.transition(State.VERIFYING)
             # Retain the attempted action even if post-action observation fails.
             try:
-                context.update_observation(self.observer.observe())
+                if not action.tool.startswith('xcode.'):
+                    context.update_observation(self.observer.observe())
                 result.verification = self.verifier.verify_after_observation(action, result, context, self.observer)
             except BaseException:
                 result.success = False

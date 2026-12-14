@@ -17,3 +17,7 @@ steps:
   - {id: build_ipa, tool: terminal.execute_and_monitor, arguments: {command_id: build_ipa}}
 
   - {id: verify_ipa, tool: artifact.verify_ipa}
+  - {id: open_xcode_archive, tool: xcode.open_xcode_archive}
+  - {id: select_archive_and_distribute, tool: xcode.select_archive_and_distribute}
+  - {id: select_release_testing, tool: xcode.select_release_testing}
+  - {id: monitor_distribution_progress, tool: xcode.monitor_distribution_progress}

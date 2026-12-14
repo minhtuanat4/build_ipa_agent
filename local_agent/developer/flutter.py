@@ -19,7 +19,7 @@ ALIASES = {'flutter_build_ipa_adhoc','build ipa','build adhoc ipa','build flutte
 def definition(parameters):
     import yaml
     spec = yaml.safe_load(WORKFLOW_PATH.read_text())
-    steps = spec['steps']
+    steps = [step for step in spec['steps'] if (parameters.xcode_distribution.status if step['tool'].startswith('xcode.') else parameters.build_ipa.status)]
     return Task(name=spec['name'], timeout=5400, max_steps=100,
                 variables={'flutter_ipa':parameters.model_dump(), 'project_path':parameters.project_path,
                            'main_file':parameters.main_file}, steps=steps)
@@ -33,7 +33,7 @@ class FlutterBuild:
         self.lock = None
         self.context = None
         self.started_build = None
-        self.metadata = {}
+        self.metadata = {'skipped_sections': {name: 'SKIPPED' for name in ('build_ipa', 'xcode_distribution') if not getattr(parameters, name).status}}
         self.storage = None
 
     def git(self, *args):
@@ -45,6 +45,11 @@ class FlutterBuild:
     def start(self, context):
         self.context = context
         self.storage = self.agent.reporter.directory/context.session_id/'flutter'
+        if not self.parameters.build_ipa.status:
+            if self.parameters.xcode_distribution.status:
+                self.files = FileController(self.parameters, self.storage/'backups')
+                self.storage.mkdir(parents=True, exist_ok=True)
+            return
         self.files = FileController(self.parameters, self.storage/'backups')
         self.files.validate()
         if self.config.execution.dry_run:
@@ -68,7 +73,7 @@ class FlutterBuild:
         key = hashlib.sha256(str(self.files.root).encode()).hexdigest()
         self.lock = (locks/(key+'.lock')).open('a')
         fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        self.metadata = {'project_path':str(self.files.root), 'branch':self.git('branch','--show-current'),
+        self.metadata = {**self.metadata, 'project_path':str(self.files.root), 'branch':self.git('branch','--show-current'),
                          'commit':self.git('rev-parse','HEAD'), 'requested':self.parameters.model_dump()}
         if self.git('status','--porcelain'):
             if not self.agent.safety.confirm('Workspace has uncommitted changes. Allow this workflow to modify its named configuration files and run a fast-forward pull?'):
@@ -110,6 +115,9 @@ class FlutterBuild:
 
     def finish(self, context):
         try:
+            if not self.parameters.build_ipa.status and not self.parameters.xcode_distribution.status:
+                from ..sessions import write_private
+                write_private(self.storage/'build.json', {**self.metadata, 'status':context.state.value, 'commands':[]})
             if self.files and not self.config.execution.dry_run:
                 if (context.state.value == 'COMPLETED' and self.parameters.restore_on_success) or (context.state.value != 'COMPLETED' and self.parameters.restore_on_failure):
                     self.files.restore()
@@ -123,6 +131,9 @@ class FlutterBuild:
                 for record in records:
                     lines.append('| '+' '.join(record['command'])+' | '+record['status']+' | '+str(record.get('exit_code','unknown'))+' | '+str(record.get('result_source','unknown'))+' |')
                 for artifact in self.metadata.get('artifacts',[]):
+                    if artifact.get('kind') == 'xcarchive':
+                        lines += ['', 'Xcode archive: '+artifact['path']]
+                        continue
                     lines += ['', 'IPA: '+artifact['path'], '', 'SHA-256: '+artifact['sha256']]
                 path = self.storage/'build.md'
                 path.write_text('\n'.join(lines)+'\n')
@@ -134,6 +145,11 @@ class FlutterBuild:
 
     def register(self):
         registry = self.agent.registry
+        if self.parameters.xcode_distribution.status:
+            from .xcode_distribution import Distribution
+            Distribution(self).register(registry)
+        if not self.parameters.build_ipa.status:
+            return
         computer = self.agent.executor.computer
         # Authorization is acquired once by the lifecycle hook; these tools cannot
         # be registered unless developer automation is enabled for this workflow.
@@ -200,6 +216,8 @@ class FlutterBuild:
                 self.started_build = time.time()
             result = self.monitor.execute(command, self.files.root/('ios' if ios else ''), timeout,
                 command_id=command_id, subtask_id=self.context.workflow.pending.id)
+            if command_id == 'build_ipa' and result.get('verified'):
+                self.metadata['build_verified'] = True
             if command_id == 'git_pull':
                 self.metadata['commit'] = self.git('rev-parse','HEAD')
                 self.files.validate()

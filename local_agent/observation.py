@@ -9,7 +9,7 @@ class ScreenObserver:
     def __init__(self, computer, ocr, config):
         self.computer, self.ocr, self.config = computer, ocr, config
 
-    def observe(self, *, region=None, enable_ocr=None, subtask_id=None, execution_id=None):
+    def observe(self, *, region=None, enable_ocr=None, enable_accessibility=None, subtask_id=None, execution_id=None):
         computer = self.computer
         # The caller supplies a bounded guard; observation itself gets a short budget.
         previous_deadline = computer.guard.action_deadline
@@ -30,7 +30,8 @@ class ScreenObserver:
                 applications=[app["name"] for app in computer.applications.list_running_applications()])
             observation.active_application_aliases = [str(app[key]) for key in ("name", "bundle_name", "bundle_id") if app and app.get(key)]
             observation.windows = computer.applications.list_application_windows(observation.active_application) if observation.active_application else []
-            if self.config.observation.enable_accessibility:
+            use_accessibility = self.config.observation.enable_accessibility if enable_accessibility is None else enable_accessibility
+            if use_accessibility:
                 try:
                     observation.accessibility_elements = [element for element in computer.accessibility.inspect_elements()
                         if capture.bounds.contains(element.center.x, element.center.y)]
@@ -51,7 +52,7 @@ class ScreenObserver:
                     raise
                 except Exception as error:
                     observation.warnings.append("ocr:" + type(error).__name__)
-            if not self.config.observation.enable_accessibility and (not use_ocr or self.config.ocr.provider == "none"):
+            if not use_accessibility and (not use_ocr or self.config.ocr.provider == "none"):
                 observation.warnings.append("detection:no_sources_enabled")
             computer.guard.check()
             return observation

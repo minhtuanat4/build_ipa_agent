@@ -1,4 +1,5 @@
 """Workspace-contained, backed-up Flutter configuration and artifact operations."""
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -9,17 +10,45 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, StrictBool, field_validator, model_validator
 from ..models import Model
 from ..errors import AgentError
 
 
+class BuildSettings(Model):
+    status: StrictBool = True
+
+
+class DistributionSettings(BuildSettings):
+    @model_validator(mode='before')
+    @classmethod
+    def migrate_enabled(cls, value):
+        if not isinstance(value, dict):
+            return value
+        value = dict(value)
+        if 'enabled' in value:
+            legacy = value.pop('enabled')
+            if type(legacy) is not bool or ('status' in value and value['status'] is not legacy):
+                raise ValueError('Conflicting or invalid distribution enabled/status')
+            value['status'] = legacy
+        if value.get('status') is False:
+            return {'status': False}
+        return value
+
+    distribution_poll_interval: float = Field(default=80, gt=0)
+    distribution_timeout: float = Field(default=1800, gt=0, le=86400)
+    ui_poll_interval: float = Field(default=2, gt=0)
+    ui_timeout: float = Field(default=120, gt=0, le=86400)
+
+
 class FlutterParameters(Model):
-    project_path: str
-    main_file: str = Field(pattern=r'^main_(?:alpha|beta|prod)\.dart$')
-    bundle_display_name: str = Field(min_length=1, max_length=100)
-    product_bundle_identifier: str = Field(pattern=r'^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$')
-    provisioning_profile_specifier: str = Field(min_length=1, max_length=200)
+    build_ipa: BuildSettings = Field(default_factory=BuildSettings)
+    xcode_distribution: DistributionSettings = Field(default_factory=DistributionSettings)
+    project_path: str | None = None
+    main_file: str | None = Field(default=None, pattern=r'^main_(?:alpha|beta|prod)\.dart$')
+    bundle_display_name: str | None = Field(default=None, min_length=1, max_length=100)
+    product_bundle_identifier: str | None = Field(default=None, pattern=r'^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$')
+    provisioning_profile_specifier: str | None = Field(default=None, min_length=1, max_length=200)
     offline_pub: bool = False
     allow_developer_network: bool = False
     build_timeout: int = Field(default=3600, ge=1, le=7200)
@@ -28,6 +57,30 @@ class FlutterParameters(Model):
     pod_lock_delay: float = Field(default=1.5, ge=0, le=60)
     restore_on_success: bool = False
     restore_on_failure: bool = False
+
+    @model_validator(mode='before')
+    @classmethod
+    def enabled_fields(cls, value):
+        if not isinstance(value, dict):
+            return value
+        build = BuildSettings.model_validate(value.get('build_ipa', {}))
+        dist = DistributionSettings.model_validate(value.get('xcode_distribution', {}))
+        if build.status:
+            return value
+        shared = {'build_ipa', 'xcode_distribution'}
+        if dist.status:
+            shared.update(('project_path', 'product_bundle_identifier'))
+        return {k: v for k, v in value.items() if k in shared or k not in cls.model_fields}
+
+    @model_validator(mode='after')
+    def required_fields(self):
+        names = ['project_path', 'product_bundle_identifier'] if self.build_ipa.status or self.xcode_distribution.status else []
+        if self.build_ipa.status:
+            names.extend(('bundle_display_name', 'main_file', 'provisioning_profile_specifier'))
+        for name in names:
+            if not getattr(self, name):
+                raise ValueError('Missing workflow parameter: ' + name)
+        return self
 
     @field_validator('bundle_display_name', 'provisioning_profile_specifier')
     @classmethod
@@ -185,7 +238,43 @@ class FileController:
             elif self.path(name).exists():
                 self.path(name).unlink()
 
+    def verify_xcode_archive(self, started=None):
+        archive = self.path('build/ios/archive/Runner.xcarchive')
+        info = self.path('build/ios/archive/Runner.xcarchive/Info.plist')
+        if not archive.is_dir() or not info.is_file():
+            raise AgentError('Runner.xcarchive or its Info.plist is missing')
+        try:
+            metadata = plistlib.loads(info.read_bytes())
+            props = metadata['ApplicationProperties']
+            created = metadata['CreationDate']
+            if not isinstance(created, datetime):
+                raise ValueError()
+            created = created.replace(tzinfo=timezone.utc)
+            if started is not None and min(created.timestamp(), info.stat().st_mtime) < int(started):
+                raise AgentError('Archive predates the current build')
+            if props['CFBundleIdentifier'] != self.parameters.product_bundle_identifier:
+                raise AgentError('Archive bundle identifier differs from the requested application')
+            apps_dir = archive / 'Products' / 'Applications'
+            apps = list(apps_dir.glob('*.app'))
+            if len(apps) != 1 or props['ApplicationPath'] != 'Applications/' + apps[0].name:
+                raise AgentError('Archive application is missing or ambiguous')
+            app_info = apps[0] / 'Info.plist'
+            if not app_info.resolve().is_relative_to(archive.resolve()):
+                raise AgentError('Archive application escapes archive directory')
+            embedded = plistlib.loads(app_info.read_bytes())
+            for key in ('CFBundleIdentifier', 'CFBundleShortVersionString', 'CFBundleVersion'):
+                if not isinstance(props[key], str) or not props[key] or embedded.get(key) != props[key]:
+                    raise AgentError('Archive and embedded application metadata disagree')
+        except (OSError, KeyError, TypeError, ValueError, plistlib.InvalidFileException) as error:
+            raise AgentError('Cannot read valid application metadata from Runner.xcarchive') from error
+        return archive, {'bundle_id': props['CFBundleIdentifier'],
+            'version': props['CFBundleShortVersionString'], 'build': props['CFBundleVersion'],
+            'created': created.astimezone().strftime('%Y-%m-%d %H:%M')}
+
     def verify_ipa(self, started):
+        if self.parameters.xcode_distribution.status:
+            archive, identity = self.verify_xcode_archive(started)
+            return {'verified': True, 'artifacts': [{'kind': 'xcarchive', 'path': str(archive), **identity}]}
         results = []
         for path in self.path('build/ios/ipa').glob('*.ipa'):
             if path.is_symlink() or not path.is_file() or path.stat().st_size == 0 or path.stat().st_mtime < started:
