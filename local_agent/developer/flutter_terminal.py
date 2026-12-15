@@ -35,6 +35,7 @@ class TerminalCommandMonitor:
         self.window_title = None
         self.window_pid = None
         self.config = config
+        self.cli_output_only = True
         # IPA defaults to no native OCR even when other workflows retain the
         # global OCR defaults. An explicit ocr.enabled setting can opt back in.
         self.ocr_enabled = (True if config is None else config.ocr.enabled
@@ -362,7 +363,7 @@ class TerminalCommandMonitor:
                     self.guard.wait(min(.2, max(.01, end - time.monotonic())))
                 if not record.get('start_confirmed'):
                     self.status = CommandStatus.TIMED_OUT
-                    diagnostic = self._observe_current(record)
+                    diagnostic = None if self.cli_output_only else self._observe_current(record)
                     if diagnostic is not None and self.config and self.config.vision.analyze_on_unknown_state:
                         self._vision(diagnostic, 'dispatch_unconfirmed', execution_id + ':dispatch', record)
                     raise AgentError('Terminal command dispatch was not confirmed before timeout')
@@ -374,7 +375,7 @@ class TerminalCommandMonitor:
             while time.monotonic() < end:
                 self.guard.check()
                 self._drain_vision(record)
-                if not persist_directory and pidfile.exists() and not statusfile.exists():
+                if not self.cli_output_only and not persist_directory and pidfile.exists() and not statusfile.exists():
                     try:
                         shell_pid = int(pidfile.read_text().strip())
                         probe = subprocess.run(['/usr/bin/pgrep', '-P', str(shell_pid)],
@@ -384,7 +385,8 @@ class TerminalCommandMonitor:
                     except (OSError, ValueError, subprocess.TimeoutExpired):
                         record['process_alive'] = False
                         missing_process_polls += 1
-                    if missing_process_polls == 2 and self.config and self.config.vision.analyze_on_unknown_state:
+                    if (not self.cli_output_only and missing_process_polls == 2 and self.config
+                            and self.config.vision.analyze_on_unknown_state):
                         lost_observation = self._observe_current(record)
                         if lost_observation is not None:
                             self._vision(lost_observation, 'process_missing', execution_id + ':process_missing', record,
@@ -415,7 +417,7 @@ class TerminalCommandMonitor:
                     self.status = CommandStatus.SUCCEEDED if code == 0 else CommandStatus.FAILED
                     reason = ('network_completion' if code == 0 and category == 'network' else
                               'command_error' if code else None)
-                    if reason and self.config and getattr(self.config.vision,
+                    if reason and not self.cli_output_only and self.config and getattr(self.config.vision,
                             'analyze_on_network_completion' if code == 0 else 'analyze_on_error'):
                         last_observation = self._observe_current(record)
                         if last_observation is not None:
@@ -429,12 +431,12 @@ class TerminalCommandMonitor:
                 if any(token in lower_output for token in ('password:', 'username for',
                         'enter passphrase', 'authentication required')):
                     self.status = CommandStatus.WAITING_FOR_USER
-                    if self.config and self.config.vision.analyze_on_error:
+                    if not self.cli_output_only and self.config and self.config.vision.analyze_on_error:
                         last_observation = self._observe_current(record)
                         if last_observation is not None:
                             self._vision(last_observation, 'authentication', execution_id + ':auth', record)
                     raise AgentError('Terminal requires authentication; no credentials will be entered')
-                if (category == 'network' and self.config and not stall_analyzed and
+                if (not self.cli_output_only and category == 'network' and self.config and not stall_analyzed and
                         self.config.vision.analyze_on_unknown_state and
                         time.monotonic() - last_progress >= self.config.vision.network_stall_analysis_seconds):
                     last_observation = self._observe_current(record)
@@ -448,9 +450,13 @@ class TerminalCommandMonitor:
                           flush=True)
                     last_notice = time.monotonic()
                 unchanged_for = time.monotonic() - last_progress
-                delay = (min(timing.max_poll_interval_seconds,
-                             interval * (2 ** min(int(unchanged_for // (3 * interval)), 4)))
-                         if timing and timing.adaptive_polling and category != 'local' else interval)
+                if self.cli_output_only:
+                    delay = .5
+                elif timing and timing.adaptive_polling and category != 'local':
+                    delay = min(timing.max_poll_interval_seconds,
+                                interval * (2 ** min(int(unchanged_for // (3 * interval)), 4)))
+                else:
+                    delay = interval
                 remaining = end - time.monotonic()
                 if remaining > 0:
                     self.guard.wait(min(delay, remaining))
@@ -468,7 +474,7 @@ class TerminalCommandMonitor:
                     return {'verified': True, 'exit_code': 0, 'execution_id': execution_id,
                             'subtask_id': subtask_id, 'marker': marker}
             self.status = CommandStatus.TIMED_OUT
-            if self.config and self.config.vision.analyze_on_timeout:
+            if not self.cli_output_only and self.config and self.config.vision.analyze_on_timeout:
                 last_observation = self._observe_current(record)
                 if last_observation is not None:
                     self._vision(last_observation, 'timeout', execution_id + ':timeout', record)
