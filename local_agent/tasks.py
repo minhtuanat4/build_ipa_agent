@@ -68,7 +68,7 @@ class Task(Model):
             flutter = self.variables.get('flutter_ipa')
             if not isinstance(flutter, dict) or not all(
                 isinstance(flutter.get(section), dict) and flutter[section].get('status') is False
-                for section in ('build_ipa', 'xcode_distribution')
+                for section in ('build_ipa', 'xcode_distribution', 'upload_ipa')
             ):
                 raise ValueError('Task requires at least one step')
         seen = set()

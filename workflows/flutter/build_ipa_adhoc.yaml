@@ -21,3 +21,10 @@ steps:
   - {id: select_archive_and_distribute, tool: xcode.select_archive_and_distribute}
   - {id: select_release_testing, tool: xcode.select_release_testing}
   - {id: monitor_distribution_progress, tool: xcode.monitor_distribution_progress}
+  - {id: export_ipa_review, tool: upload.export_ipa_review}
+  - {id: confirm_ipa_export, tool: upload.confirm_ipa_export}
+  - {id: open_chrome, tool: upload.open_chrome}
+  - {id: navigate_internal_website, tool: upload.navigate_internal_website}
+  - {id: detect_login_interface, tool: upload.detect_login_interface}
+  - {id: enter_login_credentials, tool: upload.enter_login_credentials}
+  - {id: submit_website_login, tool: upload.submit_website_login}

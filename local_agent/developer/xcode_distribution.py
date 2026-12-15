@@ -18,7 +18,7 @@ ARCHIVES_PROMPT = 'Recognize the Organizer Archives page by its archive list and
 
 
 class View(Model):
-    screen_state: Literal['archives', 'methods', 'distribution', 'export_destination', 'export_summary', 'unknown']
+    screen_state: Literal['archives', 'methods', 'distribution', 'ipa_review', 'export_destination', 'export_summary', 'unknown']
     expected_screen_detected: bool
     target_elements: list[str]
     bounding_boxes: dict[str, Rect]
@@ -274,36 +274,54 @@ class Distribution:
         return {'verified': True}
 
     def select_archive_and_distribute(self):
-        self.click(self.ui('archives', 'Locate the first archive data row directly below the column headers. Report first_archive only if its Name is Runner.', target='first_archive'), 'first_archive')
-        result = self.ui('archives', 'Verify the first archive row named Runner is selected and locate the enabled distribute_app button. Leave archive_metadata empty.',
-                         'first_archive', target='distribute_app')
-        self.click(result, 'distribute_app')
-        self.ui('methods', METHODS_PROMPT)
+        result = self.ui('archives', 'Locate the first archive data row directly below the column headers. Report first_archive only if its Name is Runner.', target='first_archive')
+        self.click(result, 'first_archive')
+        self.click(('distribute_app', result[1], result[2]), 'distribute_app')
         return {'verified': True}
 
     def select_release_testing(self):
         self.guard.wait(1.0)
-        option = self.ui('methods', 'Locate the Release Testing option.', target='release_testing')
-        previous_position = self.computer.mouse.get_mouse_position()
-        try:
-            self.click(option, 'release_testing')
-        finally:
-            self.computer.mouse.move_mouse(previous_position.x, previous_position.y)
-        result = self.ui('methods', 'Verify Release Testing selected and locate enabled Distribute button.', 'release_testing', target='distribute')
+        window = self.window()
+        if not window:
+            raise AgentError('Xcode method sheet is not focused')
+        option = self.computer.accessibility.distribution_method_option(window, 'Release Testing').center
+        distribute = self.computer.accessibility.distribute_app_button(
+            window, label='Distribute', require_enabled=False).center
+        displays = self.computer.screen.get_displays()
+        if not all(any(display.bounds.contains(point.x, point.y) for display in displays)
+                   for point in (option, distribute)):
+            raise AgentError('Xcode distribution controls are outside the active displays')
+        if self.window() != window:
+            raise AgentError('Xcode method sheet changed before Release Testing click')
+        self.computer.mouse.click(option.x, option.y)
+        self.guard.wait(.25)
+        enabled_distribute = self.computer.accessibility.distribute_app_button(window, label='Distribute').center
+        if not any(display.bounds.contains(enabled_distribute.x, enabled_distribute.y) for display in displays):
+            raise AgentError('Enabled Distribute button is outside the active displays')
         # Durable marker prevents replay after a lost click result.
         try:
             (self.build.storage / 'distribution-attempted').touch(exist_ok=False)
         except FileExistsError:
             raise AgentError('Distribution was already attempted in this session') from None
-        self.click(result, 'distribute')
+        if self.window() != window:
+            raise AgentError('Xcode method sheet changed before Distribute click')
+        self.computer.mouse.click(enabled_distribute.x, enabled_distribute.y)
         return {'verified': True}
 
     def monitor_distribution_progress(self):
+        next_check_delay = self.settings.distribution_poll_interval
         while True:
-            self.guard.wait(self.settings.distribution_poll_interval)
-            result = self.read('Classify distribution progress. Only export_destination or export_summary after processing indicates completion.')
+            self.guard.wait(next_check_delay)
+            next_check_delay = 10
+            result = self.read(
+                'Classify the current Xcode distribution screen. The sheet titled "Review <app>.ipa content" '
+                'with Runner.app, a summary, and an Export button is screen_state ipa_review and '
+                'progress_state completed. Preparing, locating signing assets, and visible progress indicators '
+                'are screen_state distribution and progress_state processing. Report errors and login requests.')
             if result:
                 view = result[0]
+                if view.screen_state == 'ipa_review':
+                    return {'verified': True, 'screen_state': 'ipa_review'}
                 if view.progress_state == 'completed' and view.screen_state in ('export_destination', 'export_summary'):
                     return {'verified': True, 'screen_state': view.screen_state}
                 if view.progress_state != 'processing' or view.screen_state != 'distribution':

@@ -10,7 +10,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from pydantic import Field, StrictBool, field_validator, model_validator
+from pydantic import Field, SecretStr, StrictBool, field_validator, model_validator
 from ..models import Model
 from ..errors import AgentError
 
@@ -49,9 +49,57 @@ class DistributionSettings(BuildSettings):
     ui_timeout: float = Field(default=120, gt=0, le=86400)
 
 
+class UploadSettings(Model):
+    status: StrictBool = True
+    saved_ipa: StrictBool = True
+    upload_web: StrictBool = True
+    website_url: str | None = None
+    username_env: str | None = None
+    password_env: str | None = None
+    username: SecretStr | None = Field(default=None, exclude=True)
+    password: SecretStr | None = Field(default=None, exclude=True)
+    existing_ipa: str | None = None
+    export_directory: str | None = None
+    allow_insecure_http_auth: StrictBool = False
+    launcher_shortcut: list[str] = Field(default_factory=lambda: ['option', 'space'])
+    new_window_shortcut: list[str] = Field(default_factory=lambda: ['command', 'n'])
+    ui_delay: float = Field(default=1, ge=0, le=60)
+    navigation_retry_limit: int = Field(default=1, ge=0, le=1)
+    ui_timeout: float = Field(default=120, gt=0, le=3600)
+
+    @model_validator(mode='before')
+    @classmethod
+    def legacy_inline_credentials(cls, value):
+        if not isinstance(value, dict):
+            return value
+        values = dict(value)
+        for key in ('username', 'password'):
+            reference = key + '_env'
+            supplied = values.get(reference)
+            if supplied and not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', supplied):
+                values[key] = supplied
+                values[reference] = None
+        return values
+
+    @model_validator(mode='after')
+    def validate_enabled(self):
+        if not self.status or not self.upload_web:
+            return self
+        from urllib.parse import urlsplit
+        url = urlsplit(self.website_url or '')
+        if url.scheme not in ('http', 'https') or not url.hostname or url.username or url.password or url.fragment:
+            raise ValueError('upload_ipa.website_url must be an HTTP or HTTPS URL without credentials')
+        if url.scheme == 'http' and not self.allow_insecure_http_auth:
+            raise ValueError('HTTP login requires allow_insecure_http_auth: true')
+        if self.launcher_shortcut != ['option', 'space'] or self.new_window_shortcut not in (['command', 'n'], ['option', 'n']):
+            raise ValueError('Unsupported Chrome shortcut')
+        return self
+
+
 class FlutterParameters(Model):
     build_ipa: BuildSettings = Field(default_factory=BuildSettings)
     xcode_distribution: DistributionSettings = Field(default_factory=DistributionSettings)
+    upload_ipa: UploadSettings = Field(default_factory=lambda: UploadSettings(status=False))
     project_path: str | None = None
     main_file: str | None = Field(default=None, pattern=r'^main_(?:alpha|beta|prod)\.dart$')
     bundle_display_name: str | None = Field(default=None, min_length=1, max_length=100)
@@ -76,16 +124,30 @@ class FlutterParameters(Model):
         dist = DistributionSettings.model_validate(value.get('xcode_distribution', {}))
         if build.status:
             return value
-        shared = {'build_ipa', 'xcode_distribution'}
+        shared = {'build_ipa', 'xcode_distribution', 'upload_ipa'}
         if dist.status:
+            shared.update(('project_path', 'product_bundle_identifier'))
+            if value.get('upload_ipa', {}).get('status') and not value['upload_ipa'].get('existing_ipa'):
+                shared.add('bundle_display_name')
+        elif value.get('upload_ipa', {}).get('status'):
             shared.update(('project_path', 'product_bundle_identifier'))
         return {k: v for k, v in value.items() if k in shared or k not in cls.model_fields}
 
     @model_validator(mode='after')
     def required_fields(self):
-        names = ['project_path', 'product_bundle_identifier'] if self.build_ipa.status or self.xcode_distribution.status else []
+        saved = self.upload_ipa.status and self.upload_ipa.saved_ipa
+        web = self.upload_ipa.status and self.upload_ipa.upload_web
+        names = ['project_path'] if self.build_ipa.status or self.xcode_distribution.status or saved or web else []
+        if self.build_ipa.status or self.xcode_distribution.status or saved or web:
+            names.append('product_bundle_identifier')
         if self.build_ipa.status:
             names.extend(('bundle_display_name', 'main_file', 'provisioning_profile_specifier'))
+        elif saved and self.xcode_distribution.status and not self.upload_ipa.existing_ipa:
+            names.append('bundle_display_name')
+        if saved and not self.xcode_distribution.status and not self.upload_ipa.existing_ipa:
+            raise ValueError('upload_ipa.existing_ipa is required when Xcode distribution is disabled')
+        if web and not saved and not self.upload_ipa.existing_ipa:
+            raise ValueError('upload_ipa.existing_ipa is required when saved_ipa is disabled')
         for name in names:
             if not getattr(self, name):
                 raise ValueError('Missing workflow parameter: ' + name)

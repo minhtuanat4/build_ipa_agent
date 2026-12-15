@@ -56,7 +56,7 @@ class AgentOrchestrator:
                 # Completion itself does not consume an action slot.
                 context.guard.check()
                 previous = self.executor.last_result
-                if previous is None or previous.tool != 'xcode.select_release_testing':
+                if previous is None or previous.tool not in ('xcode.select_release_testing', 'upload.enter_login_credentials', 'upload.submit_website_login'):
                     context.update_observation(self.observer.observe())
                 decision = self.decision_engine.decide(context)
                 if decision.status == "complete":
@@ -142,7 +142,7 @@ class AgentOrchestrator:
             context.transition(State.VERIFYING)
             # Retain the attempted action even if post-action observation fails.
             try:
-                if not action.tool.startswith('xcode.'):
+                if not action.tool.startswith('xcode.') and action.tool not in ('upload.enter_login_credentials', 'upload.submit_website_login'):
                     context.update_observation(self.observer.observe())
                 result.verification = self.verifier.verify_after_observation(action, result, context, self.observer)
             except BaseException:

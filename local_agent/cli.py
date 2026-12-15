@@ -111,18 +111,21 @@ def run(instruction: Optional[str] = typer.Argument(None), task: Optional[Path] 
                     values[key] = json.loads(value)
                 except json.JSONDecodeError:
                     values[key] = value
-            from .developer.flutter_files import BuildSettings, DistributionSettings
+            from .developer.flutter_files import BuildSettings, DistributionSettings, UploadSettings
             build = BuildSettings.model_validate(values.get('build_ipa', {}))
             distribution = DistributionSettings.model_validate(values.get('xcode_distribution', {}))
-            if not build.status and not distribution.status:
+            upload = UploadSettings.model_validate(values.get('upload_ipa', {'status': False}))
+            if not build.status and not distribution.status and not (upload.status and (upload.saved_ipa or upload.upload_web)):
                 from .sessions import write_private
                 from .models import uid
-                summary = {'status': 'COMPLETED', 'sections': {'build_ipa': 'SKIPPED', 'xcode_distribution': 'SKIPPED'}, 'actions': []}
+                summary = {'status': 'COMPLETED', 'sections': {'build_ipa': 'SKIPPED', 'xcode_distribution': 'SKIPPED', 'saved_ipa': 'SKIPPED', 'upload_web': 'SKIPPED'}, 'actions': []}
                 write_private(Path(settings.reporting.output_directory)/uid()/'flutter'/'build.json', summary)
                 console.print_json(json.dumps(summary))
                 return
             required = ("project_path", "bundle_display_name", "product_bundle_identifier", "provisioning_profile_specifier")
-            if not build.status:
+            if not build.status and distribution.status:
+                required = ('project_path', 'product_bundle_identifier')
+            elif not build.status:
                 required = ('project_path', 'product_bundle_identifier')
             for key in required:
                 if not values.get(key):
@@ -147,7 +150,7 @@ def run(instruction: Optional[str] = typer.Argument(None), task: Optional[Path] 
             from .developer.workflows import WorkflowRegistry
             definition = WorkflowRegistry(Path("workflows/registered")).resolve(requested, parameters.model_dump())
             settings.features.developer_automation.enabled = True
-            settings.agent.timeout = 5400
+            settings.agent.timeout = 7200 if parameters.upload_ipa.status else 5400
             resumable = False
         else:
             if variables or interactive_inputs:

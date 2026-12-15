@@ -332,6 +332,15 @@ class MacOSComputerController(ComputerController):
         self._check()
         subprocess.run(['/usr/bin/open', str(path)], check=True, timeout=10)
 
+    def chrome_front_url(self):
+        import subprocess
+        self._check()
+        script = 'tell application id "com.google.Chrome" to get URL of active tab of front window'
+        result = subprocess.run(['/usr/bin/osascript', '-e', script], capture_output=True, text=True, timeout=10)
+        if result.returncode:
+            raise AgentError('Cannot verify the URL of the dedicated Chrome window')
+        return result.stdout.strip()
+
     def open_application(self, name):
         self._check()
         # Argument vector, no shell or interpolated AppleScript.
@@ -460,7 +469,7 @@ class MacOSComputerController(ComputerController):
             raise AgentError('Cannot uniquely locate Release Testing in Xcode method sheet')
         return self._archive_control_frame(matches[0])
 
-    def distribute_app_button(self, window, label='Distribute App'):
+    def distribute_app_button(self, window, label='Distribute App', require_enabled=True):
         if self.get_active_window() != window:
             raise AgentError('Organizer focus changed before locating Distribute App')
         root = self.AX.AXUIElementCreateApplication(window['pid'])
@@ -473,13 +482,25 @@ class MacOSComputerController(ComputerController):
             role = self._attribute(node, 'AXRole')
             if role == 'AXButton':
                 labels = [self._attribute(node, key) for key in ('AXTitle', 'AXDescription')]
-                if label in labels and self._attribute(node, 'AXEnabled'):
+                if label in labels and (not require_enabled or self._attribute(node, 'AXEnabled')):
                     matches.append(node)
             elif role not in ('AXTable', 'AXOutline'):
                 pending.extend(self._attribute(node, 'AXChildren') or [])
         if len(matches) != 1:
             raise AgentError(f'Cannot uniquely locate enabled {label} button in Organizer')
         return self._archive_control_frame(matches[0])
+
+    def focused_text_field_value(self, window):
+        if self.get_active_window() != window:
+            raise AgentError('Xcode focus changed before reading Export As')
+        root = self.AX.AXUIElementCreateApplication(window['pid'])
+        focused = self._attribute(root, 'AXFocusedUIElement')
+        if focused is None or self._attribute(focused, 'AXRole') != 'AXTextField':
+            raise AgentError('Export As text field is not focused')
+        value = self._attribute(focused, 'AXValue')
+        if not isinstance(value, str):
+            raise AgentError('Export As text field has no readable value')
+        return value
 
     def first_archive_cell(self, expected_window, require_selected=False):
         """Find row zero in the focused Organizer archive table by its columns."""
