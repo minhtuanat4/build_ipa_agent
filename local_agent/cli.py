@@ -127,6 +127,8 @@ def run(instruction: Optional[str] = typer.Argument(None), task: Optional[Path] 
                 required = ('project_path', 'product_bundle_identifier')
             elif not build.status:
                 required = ('project_path', 'product_bundle_identifier')
+            if not build.status and upload.status and (upload.saved_ipa or upload.upload_web):
+                required += ('bundle_display_name',)
             for key in required:
                 if not values.get(key):
                     if dry_run and not interactive_inputs:

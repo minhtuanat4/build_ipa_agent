@@ -1,6 +1,7 @@
 """Export an Xcode IPA, then authenticate in a dedicated Chrome window."""
 import base64
 import json
+import shutil
 import time
 from io import BytesIO
 from pathlib import Path
@@ -25,17 +26,11 @@ class Finding(BaseModel):
     detail: str = ''
 
 
-class LoginFields(BaseModel):
-    state: str
-    visible: bool
-    confidence: float = Field(ge=0, le=1)
-    boxes: dict[str, list[float]]
-
-
 class UploadIPA:
     actions = ('export_ipa_review', 'confirm_ipa_export', 'open_chrome',
                'navigate_internal_website', 'detect_login_interface', 'enter_login_credentials',
-               'submit_website_login')
+               'submit_website_login', 'acknowledge_minio_license', 'open_minio_upload_menu',
+               'choose_minio_upload_file')
 
     def __init__(self, build):
         self.build = build
@@ -44,9 +39,10 @@ class UploadIPA:
         self.vision = None
         self.chrome_window = None
         self.input_boxes = {}
-        self.export_path = Path(self.settings.existing_ipa).expanduser() if self.settings.existing_ipa else None
+        self.export_path = None
         self.credentials_entered = False
         self.submitted = False
+        self.upload_button_frame = None
 
     @property
     def guard(self):
@@ -200,14 +196,34 @@ class UploadIPA:
             return {'verified': True, 'existing_ipa': True}
         if not self.settings.export_directory:
             raise AgentError('Configure upload_ipa.export_directory to verify the exported IPA')
-        directory = Path(self.settings.export_directory).expanduser().resolve(strict=True)
-        if not directory.is_dir():
-            raise AgentError('Configured IPA export directory is missing')
+        directory = Path(self.settings.export_directory).expanduser()
+        if not directory.is_dir() or directory.is_symlink():
+            raise AgentError('Configured IPA export directory is missing or invalid')
+        directory = directory.resolve()
+        name = self.build.parameters.bundle_display_name
+        if not name or Path(name).name != name:
+            raise AgentError('bundle_display_name is not a valid export folder name')
+        exported = directory / name
+        if exported.is_symlink():
+            raise AgentError('Existing IPA export folder is a symlink')
+        if exported.exists():
+            if not exported.is_dir() or exported.resolve().parent != directory:
+                raise AgentError('Existing IPA export path is not a folder inside the export directory')
+            try:
+                shutil.rmtree(exported)
+            except OSError as error:
+                raise AgentError('Existing IPA export folder could not be removed') from error
         window, _ = self.active_window('Xcode')
-        self.computer.accessibility.focused_text_field_value(window)
-        self.computer.keyboard.hotkey(['command', 'a'])
-        self.computer.keyboard.type_text(self.build.parameters.bundle_display_name)
-        if self.computer.accessibility.focused_text_field_value(window) != self.build.parameters.bundle_display_name:
+        self.computer.accessibility.set_focused_text_field_value(window, name)
+        def export_name_matches():
+            end = time.monotonic() + 1.5
+            while time.monotonic() < end:
+                self.guard.check()
+                if self.computer.accessibility.focused_text_field_value(window) == name:
+                    return True
+                self.guard.wait(.1)
+            return False
+        if not export_name_matches():
             raise AgentError('Export As does not match the configured bundle display name')
         if self.active_window('Xcode')[0] != window:
             raise AgentError('Xcode window changed before IPA export')
@@ -219,34 +235,48 @@ class UploadIPA:
             raise AgentError('Xcode window changed before IPA export')
         self.computer.mouse.move_mouse(point.x, point.y)
         self.computer.mouse.click(point.x, point.y)
-        self.export_path = directory
+        self.guard.wait(.5)
+        self.export_path = directory / self.build.parameters.bundle_display_name
         self.build.metadata['ipa_export_directory'] = str(directory)
         return {'verified': True}
 
     def open_chrome(self):
-        if not self.export_path:
-            raise AgentError('Verified exported IPA is required before Chrome')
+        if not self.settings.export_directory or not self.build.parameters.bundle_display_name:
+            raise AgentError('Configure upload_ipa.export_directory and bundle_display_name before Chrome')
+        directory = Path(self.settings.export_directory).expanduser()
+        if not directory.is_dir() or directory.is_symlink():
+            raise AgentError('Configured IPA export directory is missing or invalid')
+        directory = directory.resolve()
+        name = self.build.parameters.bundle_display_name
+        if Path(name).name != name:
+            raise AgentError('bundle_display_name is not a valid export folder name')
+        exported = directory / name
+        if not exported.exists() or exported.is_symlink():
+            raise AgentError('Exported IPA folder was not found before Chrome: ' + str(exported))
+        self.export_path = exported
         old = {window['id'] for window in self.computer.applications.list_application_windows('Google Chrome')}
-        self.computer.keyboard.hotkey(self.settings.launcher_shortcut)
-        self.computer.keyboard.type_text('Google Chrome')
-        self.computer.keyboard.press_key('enter')
-        end = time.monotonic() + self.settings.ui_timeout
+        self.computer.applications.open_application('Google Chrome')
+        end = time.monotonic() + min(15, self.settings.ui_timeout)
         while time.monotonic() < end:
             self.guard.check()
             app = self.computer.applications.get_frontmost_application() or {}
             if app.get('name') == 'Google Chrome':
                 break
-            self.guard.wait(self.settings.ui_delay)
+            if self.computer.applications.get_application_info('Google Chrome'):
+                self.computer.applications.activate_application('Google Chrome')
+            self.guard.wait(.25)
         else:
             raise AgentError('Google Chrome did not become active')
         self.computer.keyboard.hotkey(self.settings.new_window_shortcut)
+        end = time.monotonic() + min(15, self.settings.ui_timeout)
         while time.monotonic() < end:
             self.guard.check()
+            app = self.computer.applications.get_frontmost_application() or {}
             window = self.computer.screen.get_active_window() or {}
-            if window.get('id') and window['id'] not in old:
+            if app.get('name') == 'Google Chrome' and window.get('id') and window['id'] not in old:
                 self.chrome_window = window['id']
                 return {'verified': True}
-            self.guard.wait(self.settings.ui_delay)
+            self.guard.wait(.25)
         raise AgentError('Dedicated Chrome window did not open')
 
     def origin(self):
@@ -268,43 +298,38 @@ class UploadIPA:
         return {'verified': True}
 
     def detect_login_interface(self):
-        for attempt in range(self.settings.navigation_retry_limit + 1):
-            try:
-                self.origin()
-                image, window, mapper = self.screenshot('Google Chrome')
-                buffer = BytesIO()
-                image.convert('RGB').save(buffer, format='JPEG', quality=75)
-                model = self.model()
-                model.ensure_model(self.guard)
-                response = model.request('/api/chat', {'model': model.settings.model, 'stream': False,
-                    'think': False, 'format': LoginFields.model_json_schema(),
-                    'options': {'temperature': 0, 'num_ctx': 4096, 'num_predict': 160},
-                    'messages': [{'role': 'user', 'content':
-                                  'Identify the MinIO Object Store login page. Set state to login, loading, '
-                                  'security_warning, or authentication_error. Return visible and normalized '
-                                  'bounding boxes for username, password, and login. Use keys username, password, login. '
-                                  'Return empty boxes if unavailable. Never transcribe credentials.',
-                                  'images': [base64.b64encode(buffer.getvalue()).decode()]},
-                                 {'role': 'assistant', 'content': '{'}]}, self.guard)
-                fields = LoginFields.model_validate_json(response['message']['content'])
-                if fields.state in ('security_warning', 'authentication_error'):
-                    raise SafetyViolation('Internal website shows a security or authentication error')
-                if not fields.visible or fields.confidence < .9 or self.active_window('Google Chrome')[0] != window:
-                    raise AgentError('MinIO login interface was not verified')
-                for name in ('username', 'password', 'login'):
-                    box = fields.boxes.get(name, [])
-                    if (len(box) != 4 or any(type(value) not in (int, float) or not 0 <= value <= 1 for value in box)
-                            or min(box[2:]) <= 0 or box[0] + box[2] > 1 or box[1] + box[3] > 1):
-                        raise AgentError('MinIO login field location is missing or invalid')
-                    self.input_boxes[name] = Rect(x=mapper.bounds.x + box[0]*mapper.bounds.width,
-                        y=mapper.bounds.y + box[1]*mapper.bounds.height,
-                        width=box[2]*mapper.bounds.width, height=box[3]*mapper.bounds.height)
-                return {'verified': True}
-            except AgentError:
-                if attempt >= self.settings.navigation_retry_limit:
-                    raise
-                self.navigate_internal_website()
-        raise AgentError('MinIO login interface unavailable')
+        self.origin()
+        window, bounds = self.active_window('Google Chrome')
+        try:
+            controls = self.computer.accessibility.browser_login_controls(window)
+        except AgentError:
+            shot = self.build.agent.observer.observe(region=bounds, enable_ocr=False, enable_accessibility=False)
+            if shot.active_window != window or self.active_window('Google Chrome')[0] != window:
+                raise AgentError('Chrome window changed during login detection')
+            results = self.build.agent.observer.ocr.recognize_text(shot.image)
+            mapper = CoordinateMapper(bounds, shot.image.width, shot.image.height)
+            words = {'username': [], 'password': [], 'login': []}
+            for result in results:
+                name = result.text.strip().casefold()
+                if name in words and result.confidence >= .4:
+                    words[name].append(mapper.box_to_desktop(result.bounding_box))
+            if any(len(frames) != 1 for frames in words.values()):
+                found = ', '.join(f'{name}={len(frames)}' for name, frames in words.items())
+                raise AgentError('MinIO login text could not be uniquely located: ' + found)
+            controls = {name: frames[0] for name, frames in words.items()}
+        user, password, login = (controls[name].center for name in ('username', 'password', 'login'))
+        if not (user.y < password.y < login.y and login.y - user.y < bounds.height * .25 and
+                abs(user.x - password.x) < bounds.width * .12 and
+                abs(password.x - login.x) < bounds.width * .12):
+            raise AgentError('MinIO login control positions do not match the expected form layout')
+        if self.active_window('Google Chrome')[0] != window:
+            raise AgentError('Chrome window changed before login control verification')
+        displays = self.computer.screen.get_displays()
+        if not all(any(display.bounds.contains(frame.center.x, frame.center.y) for display in displays)
+                   for frame in controls.values()):
+            raise AgentError('MinIO login control is outside the active displays')
+        self.input_boxes = controls
+        return {'verified': True}
 
     def enter_login_credentials(self):
         self.origin()
@@ -317,6 +342,7 @@ class UploadIPA:
                 raise AgentError('Login field location is missing')
             point = frame.center
             self.active_window('Google Chrome')
+            self.computer.mouse.move_mouse(point.x, point.y)
             self.computer.mouse.click(point.x, point.y)
             self.computer.keyboard.hotkey(['command', 'a'])
             self.computer.keyboard.type_text(value)
@@ -327,14 +353,108 @@ class UploadIPA:
         if not self.credentials_entered or self.submitted:
             raise AgentError('Login submission is unavailable')
         self.origin()
-        frame = self.locate('Google Chrome', 'minio_login', 'login', mask=True)[0][1]
+        frame = self.input_boxes.get('login')
+        if frame is None:
+            raise AgentError('Login button location is missing')
         self.active_window('Google Chrome')
+        self.computer.mouse.move_mouse(frame.center.x, frame.center.y)
         self.computer.mouse.click(frame.center.x, frame.center.y)
         self.submitted = True
-        self.guard.wait(self.settings.ui_delay)
+        self.guard.wait(1)
+        return {'verified': True}
+
+    def _click_minio_text(self, label, required_text=(), top_right=False, timeout=8):
         self.origin()
-        self.locate('Google Chrome', 'minio_browser', 'page', mask=True)
+        end = time.monotonic() + min(timeout, self.settings.ui_timeout)
+        last_seen = 'no matching control'
+        while time.monotonic() < end:
+            self.guard.check()
+            window, bounds = self.active_window('Google Chrome')
+            if top_right:
+                elements = self.computer.accessibility.inspect_elements()
+                for role in ('AXMenuItem', 'AXButton', 'AXStaticText'):
+                    controls = [element for element in elements
+                                if element.element_type == role and
+                                any(str(value or '').strip().casefold() == label.casefold()
+                                    for value in (element.label, element.description, element.value)) and
+                                bounds.contains(element.center.x, element.center.y) and
+                                element.center.x > bounds.x + bounds.width * .65 and
+                                element.center.y < bounds.y + bounds.height * .5]
+                    if len(controls) == 1 and self.active_window('Google Chrome')[0] == window:
+                        point = controls[0].center
+                        self.computer.mouse.move_mouse(point.x, point.y)
+                        self.computer.mouse.click(point.x, point.y)
+                        return controls[0].bounding_box
+            shot = self.build.agent.observer.observe(region=bounds, enable_ocr=False, enable_accessibility=False)
+            if shot.active_window != window or self.active_window('Google Chrome')[0] != window:
+                raise AgentError('Chrome window changed during MinIO control detection')
+            results = self.build.agent.observer.ocr.recognize_text(shot.image)
+            visible = [result for result in results if result.confidence >= .4]
+            if all(any(text.casefold() in result.text.casefold() for result in visible) for text in required_text):
+                matches = [result for result in visible
+                           if (result.text.strip().casefold() == label.casefold() or
+                               (top_right and result.text.strip().casefold().startswith(label.casefold())
+                                and len(result.text.strip()) < 20))]
+                if len(matches) == 1:
+                    mapper = CoordinateMapper(bounds, shot.image.width, shot.image.height)
+                    point = mapper.box_to_desktop(matches[0].bounding_box).center
+                    if top_right and not (point.x > bounds.x + bounds.width * .65 and
+                                          point.y < bounds.y + bounds.height * .5):
+                        raise AgentError('MinIO Upload text is outside the expected toolbar')
+                    if not bounds.contains(point.x, point.y):
+                        raise AgentError('MinIO ' + label + ' is outside the Chrome window')
+                    if self.active_window('Google Chrome')[0] != window:
+                        raise AgentError('Chrome window changed before MinIO click')
+                    self.computer.mouse.move_mouse(point.x, point.y)
+                    self.computer.mouse.click(point.x, point.y)
+                    return mapper.box_to_desktop(matches[0].bounding_box)
+                last_seen = f'{len(matches)} matching {label} OCR labels'
+            else:
+                last_seen = 'required page text was not recognized'
+            self.guard.wait(.2)
+        raise AgentError('MinIO ' + label + ' control was not uniquely visible: ' + last_seen)
+
+    def acknowledge_minio_license(self):
+        if not self.submitted:
+            raise AgentError('Login must be submitted before acknowledging the MinIO license')
+        self._click_minio_text('Acknowledge', ('License', 'Acknowledge'))
+        self.guard.wait(.2)
         return {'verified': True, 'login_status': 'LOGIN_SUCCESS'}
+
+    def open_minio_upload_menu(self):
+        self.upload_button_frame = self._click_minio_text('Upload', top_right=True)
+        self.guard.wait(.2)
+        return {'verified': True}
+
+    def choose_minio_upload_file(self):
+        try:
+            self._click_minio_text('Upload File', top_right=True, timeout=2)
+        except AgentError as error:
+            if 'control was not uniquely visible' not in str(error) or self.upload_button_frame is None:
+                raise
+            self.origin()
+            _, bounds = self.active_window('Google Chrome')
+            button = self.upload_button_frame
+            offset = button.height * .7 if button.height >= 28 else bounds.height * .04
+            point = button.center
+            target_y = button.y + button.height + offset
+            if not (bounds.contains(point.x, target_y) and
+                    point.x > bounds.x + bounds.width * .65 and
+                    target_y < bounds.y + bounds.height * .5):
+                raise AgentError('Upload File menu position is outside the expected toolbar')
+            self.computer.mouse.move_mouse(point.x, target_y)
+            self.computer.mouse.click(point.x, target_y)
+        end = time.monotonic() + min(8, self.settings.ui_timeout)
+        while time.monotonic() < end:
+            self.guard.check()
+            app = self.computer.applications.get_frontmost_application() or {}
+            window = self.computer.screen.get_active_window() or {}
+            if (app.get('name') == 'Google Chrome' and window.get('pid') == app.get('pid') and
+                    ((window.get('id') and window['id'] != self.chrome_window) or
+                     self.computer.accessibility.focused_sheet_frame(window) is not None)):
+                return {'verified': True, 'file_chooser_open': True}
+            self.guard.wait(.2)
+        raise AgentError('MinIO file chooser did not appear')
 
     def register(self, registry):
         for name in self.actions:

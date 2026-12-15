@@ -45,7 +45,8 @@ class ActionExecutor:
                     current_app = self.computer.applications.get_frontmost_application()
                     if not current_app or current_app["name"] != active:
                         raise SafetyViolation("The active application changed before dispatch")
-                    if not self.safety._authorized_flutter_terminal(tool, current_app["name"]):
+                    if (not self.safety._application_transition_target(tool)
+                            and not self.safety._authorized_flutter_terminal(tool, current_app["name"])):
                         self.safety.check_application(current_app["name"])
                 if not self.dry_run:
                     result.execution_started = True

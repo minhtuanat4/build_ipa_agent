@@ -130,7 +130,7 @@ class FlutterParameters(Model):
             if value.get('upload_ipa', {}).get('status') and not value['upload_ipa'].get('existing_ipa'):
                 shared.add('bundle_display_name')
         elif value.get('upload_ipa', {}).get('status'):
-            shared.update(('project_path', 'product_bundle_identifier'))
+            shared.update(('project_path', 'product_bundle_identifier', 'bundle_display_name'))
         return {k: v for k, v in value.items() if k in shared or k not in cls.model_fields}
 
     @model_validator(mode='after')
@@ -142,12 +142,12 @@ class FlutterParameters(Model):
             names.append('product_bundle_identifier')
         if self.build_ipa.status:
             names.extend(('bundle_display_name', 'main_file', 'provisioning_profile_specifier'))
-        elif saved and self.xcode_distribution.status and not self.upload_ipa.existing_ipa:
+        elif saved or web:
             names.append('bundle_display_name')
         if saved and not self.xcode_distribution.status and not self.upload_ipa.existing_ipa:
             raise ValueError('upload_ipa.existing_ipa is required when Xcode distribution is disabled')
-        if web and not saved and not self.upload_ipa.existing_ipa:
-            raise ValueError('upload_ipa.existing_ipa is required when saved_ipa is disabled')
+        if web and not self.upload_ipa.export_directory:
+            raise ValueError('upload_ipa.export_directory is required when upload_web is enabled')
         for name in names:
             if not getattr(self, name):
                 raise ValueError('Missing workflow parameter: ' + name)

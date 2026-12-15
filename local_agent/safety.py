@@ -83,13 +83,21 @@ class SafetyPolicy:
                                   'file.update_flutter_configuration', 'file.update_main_configuration', 'file.remove_pod_lock',
                                   'artifact.verify_ipa', 'xcode.open_xcode_archive', 'workspace.validate'})
 
+    def _application_transition_target(self, tool):
+        if self.config.features.developer_automation.enabled and tool.name == 'upload.open_chrome':
+            return 'Google Chrome'
+        return None
+
     def validate(self, tool, arguments, *, active_application=None, target=None, dry_run=False):
         if tool.name.startswith("app.") and "name" in arguments:
             self.check_application(arguments["name"])
         if tool.risk != "read" and not tool.name.startswith("app."):
             if not active_application and not dry_run:
                 raise SafetyViolation("Cannot establish the active application")
-            if active_application and not self._authorized_flutter_terminal(tool, active_application):
+            transition_target = self._application_transition_target(tool)
+            if transition_target:
+                self.check_application(transition_target)
+            elif active_application and not self._authorized_flutter_terminal(tool, active_application):
                 self.check_application(active_application)
         if not dry_run and self.requires_confirmation(tool, arguments, target):
             if not self.confirm(f"Allow this potentially irreversible {tool.name} action? Review the current UI before approving."):

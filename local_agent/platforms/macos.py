@@ -502,6 +502,63 @@ class MacOSComputerController(ComputerController):
             raise AgentError('Export As text field has no readable value')
         return value
 
+    def set_focused_text_field_value(self, window, value):
+        self.focused_text_field_value(window)
+        root = self.AX.AXUIElementCreateApplication(window['pid'])
+        focused = self._attribute(root, 'AXFocusedUIElement')
+        if self.AX.AXUIElementSetAttributeValue(focused, 'AXValue', value) != 0:
+            raise AgentError('Export As text field could not be updated through Accessibility')
+
+    def browser_login_controls(self, window):
+        if self.get_active_window() != window:
+            raise AgentError('Chrome focus changed before locating login controls')
+        root = self.AX.AXUIElementCreateApplication(window['pid'])
+        focused = self._attribute(root, 'AXFocusedWindow')
+        pending = [focused] if focused is not None else []
+        matches = {'username': [], 'password': [], 'login': []}
+        text_fields = []
+        visited = 0
+        while pending:
+            self.guard.check()
+            visited += 1
+            if visited > 3000:
+                raise AgentError('Chrome login controls could not be uniquely located')
+            node = pending.pop()
+            role = str(self._attribute(node, 'AXRole') or '')
+            if role in ('AXTextField', 'AXSecureTextField', 'AXButton'):
+                if role in ('AXTextField', 'AXSecureTextField'):
+                    text_fields.append(node)
+                labels = {str(self._attribute(node, key) or '').strip().casefold()
+                          for key in ('AXTitle', 'AXDescription', 'AXPlaceholderValue', 'AXIdentifier')}
+                for name in matches:
+                    if any(name in label for label in labels) and (role == 'AXButton' if name == 'login'
+                                           else role in ('AXTextField', 'AXSecureTextField')):
+                        matches[name].append(node)
+            pending.extend(self._attribute(node, 'AXChildren') or [])
+        if len(matches['login']) != 1:
+            raise AgentError('Missing or ambiguous Chrome Login button')
+        if len(matches['username']) != 1 or len(matches['password']) != 1:
+            button = self._archive_control_frame(matches['login'][0])
+            nearby = []
+            for node in text_fields:
+                try:
+                    frame = self._archive_control_frame(node)
+                except AgentError:
+                    continue
+                if (button.y - 180 <= frame.center.y < button.y and
+                        button.x <= frame.center.x < button.x + button.width and
+                        frame.width >= 100):
+                    nearby.append((frame.center.y, node))
+            nearby.sort(key=lambda item: item[0])
+            if len(nearby) == 2:
+                for name, node in zip(('username', 'password'), (nearby[0][1], nearby[1][1])):
+                    if matches[name] and matches[name] != [node]:
+                        raise AgentError('Chrome login field labels disagree with their positions')
+                    matches[name] = [node]
+        if any(len(nodes) != 1 for nodes in matches.values()):
+            raise AgentError('Missing or ambiguous Chrome login controls')
+        return {name: self._archive_control_frame(nodes[0]) for name, nodes in matches.items()}
+
     def first_archive_cell(self, expected_window, require_selected=False):
         """Find row zero in the focused Organizer archive table by its columns."""
         if self.get_active_window() != expected_window:
