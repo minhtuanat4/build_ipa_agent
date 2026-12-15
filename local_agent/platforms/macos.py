@@ -196,6 +196,15 @@ class MacOSComputerController(ComputerController):
                 if self.normalize_key(key) in self.keys:
                     self.key_up(key)
 
+    def command_new_window(self):
+        self._check()
+        q = self.Q
+        for down in (True, False):
+            event = q.CGEventCreateKeyboardEvent(None, 45, down)
+            q.CGEventSetFlags(event, q.kCGEventFlagMaskCommand)
+            q.CGEventPost(q.kCGHIDEventTap, event)
+        self.guard.wait(.1)
+
     def type_text(self, text):
         # Quartz Unicode events avoid changing the clipboard and support Vietnamese/Japanese.
         q = self.Q
@@ -492,14 +501,14 @@ class MacOSComputerController(ComputerController):
 
     def focused_text_field_value(self, window):
         if self.get_active_window() != window:
-            raise AgentError('Xcode focus changed before reading Export As')
+            raise AgentError('Focused window changed before reading text field')
         root = self.AX.AXUIElementCreateApplication(window['pid'])
         focused = self._attribute(root, 'AXFocusedUIElement')
         if focused is None or self._attribute(focused, 'AXRole') != 'AXTextField':
-            raise AgentError('Export As text field is not focused')
+            raise AgentError('Expected text field is not focused')
         value = self._attribute(focused, 'AXValue')
         if not isinstance(value, str):
-            raise AgentError('Export As text field has no readable value')
+            raise AgentError('Focused text field has no readable value')
         return value
 
     def set_focused_text_field_value(self, window, value):
@@ -507,7 +516,7 @@ class MacOSComputerController(ComputerController):
         root = self.AX.AXUIElementCreateApplication(window['pid'])
         focused = self._attribute(root, 'AXFocusedUIElement')
         if self.AX.AXUIElementSetAttributeValue(focused, 'AXValue', value) != 0:
-            raise AgentError('Export As text field could not be updated through Accessibility')
+            raise AgentError('Focused text field could not be updated through Accessibility')
 
     def browser_login_controls(self, window):
         if self.get_active_window() != window:

@@ -1,6 +1,7 @@
 """Export an Xcode IPA, then authenticate in a dedicated Chrome window."""
 import base64
 import json
+import re
 import shutil
 import time
 from io import BytesIO
@@ -30,7 +31,7 @@ class UploadIPA:
     actions = ('export_ipa_review', 'confirm_ipa_export', 'open_chrome',
                'navigate_internal_website', 'detect_login_interface', 'enter_login_credentials',
                'submit_website_login', 'acknowledge_minio_license', 'open_minio_upload_menu',
-               'choose_minio_upload_file')
+               'choose_minio_upload_file', 'select_ipa_in_chooser')
 
     def __init__(self, build):
         self.build = build
@@ -43,6 +44,7 @@ class UploadIPA:
         self.credentials_entered = False
         self.submitted = False
         self.upload_button_frame = None
+        self.chooser_open = False
 
     @property
     def guard(self):
@@ -267,7 +269,7 @@ class UploadIPA:
             self.guard.wait(.25)
         else:
             raise AgentError('Google Chrome did not become active')
-        self.computer.keyboard.hotkey(self.settings.new_window_shortcut)
+        self.computer.keyboard.command_new_window()
         end = time.monotonic() + min(15, self.settings.ui_timeout)
         while time.monotonic() < end:
             self.guard.check()
@@ -452,9 +454,118 @@ class UploadIPA:
             if (app.get('name') == 'Google Chrome' and window.get('pid') == app.get('pid') and
                     ((window.get('id') and window['id'] != self.chrome_window) or
                      self.computer.accessibility.focused_sheet_frame(window) is not None)):
+                self.chooser_open = True
                 return {'verified': True, 'file_chooser_open': True}
             self.guard.wait(.2)
         raise AgentError('MinIO file chooser did not appear')
+
+    def _chooser_path(self):
+        directory = Path(self.settings.export_directory).expanduser().resolve(strict=True)
+        if not directory.is_dir():
+            raise AgentError('IPA export directory is missing')
+        name = self.build.parameters.bundle_display_name
+        if not name or Path(name).name != name:
+            raise AgentError('Invalid bundle display name for IPA chooser')
+        folder = directory / name
+        ipa = folder / (name + '.ipa')
+        if (folder.is_symlink() or ipa.is_symlink() or not folder.is_dir() or
+                not ipa.is_file() or ipa.stat().st_size == 0):
+            raise AgentError('Configured exported IPA is missing or invalid')
+        return directory, folder, ipa
+
+    def _chooser_click(self, label, area):
+        if not self.chooser_open:
+            raise AgentError('Chrome file chooser is not open')
+        app = self.computer.applications.get_frontmost_application() or {}
+        window = self.computer.screen.get_active_window() or {}
+        if app.get('name') != 'Google Chrome' or window.get('pid') != app.get('pid'):
+            raise AgentError('Chrome file chooser lost focus')
+        raw = window.get('bounds') or {}
+        bounds = Rect(x=raw.get('X', raw.get('x')), y=raw.get('Y', raw.get('y')),
+                      width=raw.get('Width', raw.get('width')), height=raw.get('Height', raw.get('height')))
+        def in_area(point):
+            if not bounds.contains(point.x, point.y):
+                return False
+            x = (point.x - bounds.x) / bounds.width
+            y = (point.y - bounds.y) / bounds.height
+            if area == 'sidebar':
+                return x < .25
+            if area == 'open':
+                return x > .75 and y > .7
+            return x > .13 and y < .7
+        def name_matches(value):
+            value = str(value or '').strip().casefold()
+            expected = label.casefold()
+            if area == 'item' and expected.endswith('.ipa'):
+                compact = re.sub(r'[\s._-]+', '', value)
+                if compact == re.sub(r'[\s._-]+', '', expected):
+                    return True
+            return value == expected or (area == 'item' and
+                    value.startswith(expected) and len(value) > len(expected) and
+                    value[len(expected)] in (' ', ',', '\n'))
+        elements = self.computer.accessibility.inspect_elements()
+        for role in ('AXButton', 'AXRow', 'AXCell', 'AXImage', 'AXGroup', 'AXStaticText'):
+            matches = [element for element in elements if element.element_type == role and
+                       (area != 'open' or element.enabled) and
+                       any(name_matches(value) for value in
+                           (element.label, element.description, element.value)) and
+                       in_area(element.center)]
+            if len(matches) == 1:
+                point = matches[0].center
+                break
+        else:
+            shot = self.build.agent.observer.observe(region=bounds, enable_ocr=False, enable_accessibility=False)
+            if shot.active_window != window:
+                raise AgentError('File chooser changed during detection')
+            results = self.build.agent.observer.ocr.recognize_text(shot.image)
+            mapper = CoordinateMapper(bounds, shot.image.width, shot.image.height)
+            matches = [mapper.box_to_desktop(result.bounding_box).center for result in results
+                       if result.confidence >= .4 and name_matches(result.text)]
+            matches = [candidate for candidate in matches if in_area(candidate)]
+            if len(matches) != 1:
+                raise AgentError('File chooser target is missing or ambiguous: ' + label)
+            point = matches[0]
+        if self.computer.screen.get_active_window() != window:
+            raise AgentError('File chooser changed before click')
+        self.computer.mouse.move_mouse(point.x, point.y)
+        self.computer.mouse.click(point.x, point.y)
+        self.guard.wait(.2)
+
+    def select_ipa_in_chooser(self):
+        if not self.chooser_open:
+            raise AgentError('Chrome file chooser is not open')
+        _, _, ipa = self._chooser_path()
+        self.computer.keyboard.hotkey(['command', 'shift', 'g'])
+        end = time.monotonic() + min(3, self.settings.ui_timeout)
+        while time.monotonic() < end:
+            self.guard.check()
+            app = self.computer.applications.get_frontmost_application() or {}
+            window = self.computer.screen.get_active_window() or {}
+            if app.get('name') == 'Google Chrome' and window.get('pid') == app.get('pid'):
+                try:
+                    self.computer.accessibility.set_focused_text_field_value(window, str(ipa))
+                    if self.computer.accessibility.focused_text_field_value(window) == str(ipa):
+                        break
+                except AgentError:
+                    pass
+            self.guard.wait(.1)
+        else:
+            raise AgentError('Go to Folder text field did not accept the configured IPA path')
+        self.computer.keyboard.press_key('enter')
+        self.guard.wait(.2)
+        if (self.computer.screen.get_active_window() or {}).get('id') != self.chrome_window:
+            self._chooser_click('Open', 'open')
+        end = time.monotonic() + min(5, self.settings.ui_timeout)
+        while time.monotonic() < end:
+            self.guard.check()
+            window = self.computer.screen.get_active_window() or {}
+            if window.get('id') == self.chrome_window:
+                break
+            self.guard.wait(.2)
+        else:
+            raise AgentError('File chooser did not close after selecting the IPA')
+        self.chooser_open = False
+        return {'verified': True, 'selected_ipa': str(ipa)}
 
     def register(self, registry):
         for name in self.actions:

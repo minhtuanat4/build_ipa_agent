@@ -31,3 +31,4 @@ steps:
   - {id: acknowledge_minio_license, tool: upload.acknowledge_minio_license}
   - {id: open_minio_upload_menu, tool: upload.open_minio_upload_menu}
   - {id: choose_minio_upload_file, tool: upload.choose_minio_upload_file}
+  - {id: select_ipa_in_chooser, tool: upload.select_ipa_in_chooser}
