@@ -10,7 +10,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from pydantic import Field, SecretStr, StrictBool, field_validator, model_validator
+from pydantic import Field, StrictBool, field_validator, model_validator
 from ..models import Model
 from ..errors import AgentError
 
@@ -52,48 +52,26 @@ class DistributionSettings(BuildSettings):
 class UploadSettings(Model):
     status: StrictBool = True
     saved_ipa: StrictBool = True
-    upload_web: StrictBool = True
-    website_url: str | None = None
-    username_env: str | None = None
-    password_env: str | None = None
-    username: SecretStr | None = Field(default=None, exclude=True)
-    password: SecretStr | None = Field(default=None, exclude=True)
+    upload_web_v2: StrictBool = True
     existing_ipa: str | None = None
     export_directory: str | None = None
-    allow_insecure_http_auth: StrictBool = False
-    launcher_shortcut: list[str] = Field(default_factory=lambda: ['option', 'space'])
-    new_window_shortcut: list[str] = Field(default_factory=lambda: ['command', 'n'])
-    ui_delay: float = Field(default=1, ge=0, le=60)
-    navigation_retry_limit: int = Field(default=1, ge=0, le=1)
     ui_timeout: float = Field(default=120, gt=0, le=3600)
 
     @model_validator(mode='before')
     @classmethod
-    def legacy_inline_credentials(cls, value):
+    def migrate_web_upload(cls, value):
         if not isinstance(value, dict):
             return value
         values = dict(value)
-        for key in ('username', 'password'):
-            reference = key + '_env'
-            supplied = values.get(reference)
-            if supplied and not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', supplied):
-                values[key] = supplied
-                values[reference] = None
+        legacy_enabled = values.pop('upload_web', None)
+        if 'upload_web_v2' not in values and legacy_enabled is not None:
+            values['upload_web_v2'] = legacy_enabled
+        for key in ('website_url', 'username_env', 'password_env', 'username', 'password',
+                    'allow_insecure_http_auth', 'launcher_shortcut', 'new_window_shortcut',
+                    'chrome_window_width', 'chrome_window_height', 'ui_delay',
+                    'navigation_retry_limit'):
+            values.pop(key, None)
         return values
-
-    @model_validator(mode='after')
-    def validate_enabled(self):
-        if not self.status or not self.upload_web:
-            return self
-        from urllib.parse import urlsplit
-        url = urlsplit(self.website_url or '')
-        if url.scheme not in ('http', 'https') or not url.hostname or url.username or url.password or url.fragment:
-            raise ValueError('upload_ipa.website_url must be an HTTP or HTTPS URL without credentials')
-        if url.scheme == 'http' and not self.allow_insecure_http_auth:
-            raise ValueError('HTTP login requires allow_insecure_http_auth: true')
-        if self.launcher_shortcut != ['option', 'space'] or self.new_window_shortcut not in (['command', 'n'], ['option', 'n']):
-            raise ValueError('Unsupported Chrome shortcut')
-        return self
 
 
 class FlutterParameters(Model):
@@ -136,7 +114,7 @@ class FlutterParameters(Model):
     @model_validator(mode='after')
     def required_fields(self):
         saved = self.upload_ipa.status and self.upload_ipa.saved_ipa
-        web = self.upload_ipa.status and self.upload_ipa.upload_web
+        web = self.upload_ipa.status and self.upload_ipa.upload_web_v2
         names = ['project_path'] if self.build_ipa.status or self.xcode_distribution.status or saved or web else []
         if self.build_ipa.status or self.xcode_distribution.status or saved or web:
             names.append('product_bundle_identifier')
@@ -147,7 +125,7 @@ class FlutterParameters(Model):
         if saved and not self.xcode_distribution.status and not self.upload_ipa.existing_ipa:
             raise ValueError('upload_ipa.existing_ipa is required when Xcode distribution is disabled')
         if web and not self.upload_ipa.export_directory:
-            raise ValueError('upload_ipa.export_directory is required when upload_web is enabled')
+            raise ValueError('upload_ipa.export_directory is required when upload_web_v2 is enabled')
         for name in names:
             if not getattr(self, name):
                 raise ValueError('Missing workflow parameter: ' + name)

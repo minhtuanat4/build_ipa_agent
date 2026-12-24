@@ -2,9 +2,26 @@ from pathlib import Path
 
 import pytest
 
-from local_agent.developer.flutter_files import FlutterParameters, FileController
+from local_agent.developer.flutter_files import FlutterParameters, FileController, UploadSettings
+from local_agent.developer.flutter import definition
 from local_agent.developer.flutter_main import NAMES, expressions, update_main_configuration
 from local_agent.errors import AgentError
+
+
+def test_legacy_web_config_uses_terminal_upload():
+    settings = UploadSettings.model_validate({'status': True, 'saved_ipa': False,
+        'export_directory': '/tmp',
+        'website_url': 'http://example.test/login', 'username': 'old-user',
+        'password': 'old-password', 'allow_insecure_http_auth': True,
+        'launcher_shortcut': ['option', 'space'], 'new_window_shortcut': ['command', 'n'],
+        'chrome_window_width': 1760, 'chrome_window_height': 960,
+        'ui_delay': 1, 'navigation_retry_limit': 1})
+    assert settings.upload_web_v2 is True
+    parameters = FlutterParameters.model_validate({'build_ipa': {'status': False},
+        'xcode_distribution': {'status': False}, 'upload_ipa': settings.model_dump(),
+        'project_path': '/tmp', 'bundle_display_name': 'App',
+        'product_bundle_identifier': 'com.example.app'})
+    assert [step.id for step in definition(parameters).steps] == ['upload_web_v2']
 
 
 def test_multiline_expression_and_comments():

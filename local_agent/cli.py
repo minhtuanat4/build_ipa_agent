@@ -115,10 +115,10 @@ def run(instruction: Optional[str] = typer.Argument(None), task: Optional[Path] 
             build = BuildSettings.model_validate(values.get('build_ipa', {}))
             distribution = DistributionSettings.model_validate(values.get('xcode_distribution', {}))
             upload = UploadSettings.model_validate(values.get('upload_ipa', {'status': False}))
-            if not build.status and not distribution.status and not (upload.status and (upload.saved_ipa or upload.upload_web)):
+            if not build.status and not distribution.status and not (upload.status and (upload.saved_ipa or upload.upload_web_v2)):
                 from .sessions import write_private
                 from .models import uid
-                summary = {'status': 'COMPLETED', 'sections': {'build_ipa': 'SKIPPED', 'xcode_distribution': 'SKIPPED', 'saved_ipa': 'SKIPPED', 'upload_web': 'SKIPPED'}, 'actions': []}
+                summary = {'status': 'COMPLETED', 'sections': {'build_ipa': 'SKIPPED', 'xcode_distribution': 'SKIPPED', 'saved_ipa': 'SKIPPED', 'upload_web_v2': 'SKIPPED'}, 'actions': []}
                 write_private(Path(settings.reporting.output_directory)/uid()/'flutter'/'build.json', summary)
                 console.print_json(json.dumps(summary))
                 return
@@ -127,7 +127,7 @@ def run(instruction: Optional[str] = typer.Argument(None), task: Optional[Path] 
                 required = ('project_path', 'product_bundle_identifier')
             elif not build.status:
                 required = ('project_path', 'product_bundle_identifier')
-            if not build.status and upload.status and (upload.saved_ipa or upload.upload_web):
+            if not build.status and upload.status and (upload.saved_ipa or upload.upload_web_v2):
                 required += ('bundle_display_name',)
             for key in required:
                 if not values.get(key):

@@ -350,6 +350,18 @@ class MacOSComputerController(ComputerController):
             raise AgentError('Cannot verify the URL of the dedicated Chrome window')
         return result.stdout.strip()
 
+    def set_chrome_front_window_bounds(self, x, y, width, height):
+        import subprocess
+        self._check()
+        x, y, width, height = (int(value) for value in (x, y, width, height))
+        if width <= 0 or height <= 0:
+            raise AgentError('Chrome window size must be positive')
+        script = ('tell application id "com.google.Chrome" to set bounds of front window to '
+                  f'{{{x}, {y}, {x + width}, {y + height}}}')
+        result = subprocess.run(['/usr/bin/osascript', '-e', script], capture_output=True, text=True, timeout=10)
+        if result.returncode:
+            raise AgentError('Chrome did not allow the dedicated window to be resized')
+
     def open_application(self, name):
         self._check()
         # Argument vector, no shell or interpolated AppleScript.

@@ -37,15 +37,8 @@ flutter_ipa:
   upload_ipa:
     status: true
     saved_ipa: true
-    upload_web: true
+    upload_web_v2: true
     export_directory: /absolute/path/to/export/folder
-    website_url: https://internal.example.invalid/login
-    username_env: VTC_MINIO_USERNAME
-    password_env: VTC_MINIO_PASSWORD
-    launcher_shortcut: [option, space]
-    new_window_shortcut: [command, n]
-    ui_delay: 1
-    navigation_retry_limit: 1
     ui_timeout: 120
   project_path: /absolute/path/to/flutter/project
   main_file: main_prod.dart

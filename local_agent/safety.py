@@ -80,6 +80,7 @@ class SafetyPolicy:
         return (self.config.features.developer_automation.enabled
                 and active_application == 'Terminal'
                 and tool.name in {'terminal.open', 'terminal.execute_and_monitor',
+                                  'upload.upload_web_v2',
                                   'file.update_flutter_configuration', 'file.update_main_configuration', 'file.remove_pod_lock',
                                   'artifact.verify_ipa', 'xcode.open_xcode_archive', 'workspace.validate'})
 

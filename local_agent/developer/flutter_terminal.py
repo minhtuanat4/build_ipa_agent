@@ -219,7 +219,12 @@ class TerminalCommandMonitor:
             row[1].append((result.bounding_box.x, result.text.strip()))
         return [' '.join(text for _, text in sorted(parts)) for _, parts in rows]
 
-    def execute(self, command, cwd, timeout, persist_directory=False, command_id=None, subtask_id=None):
+    @staticmethod
+    def double_quote(value):
+        return '"' + value.replace('\\', '\\\\').replace('"', '\\"').replace('$', '\\$').replace('`', '\\`') + '"'
+
+    def execute(self, command, cwd, timeout, persist_directory=False, command_id=None, subtask_id=None,
+                double_quote_arguments=False):
         """Dispatch one tracked Terminal command and monitor its own result files."""
         marker = 'AGENTDONE' + uuid.uuid4().hex[:8].upper()
         execution_id = uuid.uuid4().hex
@@ -265,7 +270,9 @@ class TerminalCommandMonitor:
                       'printf "armed\\n" > ' + shlex.quote(str(armfile)) + '\n')
             script_path.write_text(script)
             script_path.chmod(0o600)
-            line = shlex.join(command)
+            line = (shlex.quote(command[0]) + ' ' + shlex.quote(command[1]) + ' ' +
+                    ' '.join(self.double_quote(arg) for arg in command[2:])
+                    if double_quote_arguments else shlex.join(command))
         dispatch_stage = 'check_window_before_paste'
         try:
             self.terminal_region()

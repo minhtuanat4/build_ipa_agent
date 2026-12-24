@@ -145,6 +145,11 @@ class MockComputerController(ComputerController):
             raise ValueError("Application is not running")
         self.active = name
 
+    def set_chrome_front_window_bounds(self, x, y, width, height):
+        self._record("set_chrome_front_window_bounds", x, y, width, height)
+        if self.windows:
+            self.windows[0]['bounds'] = {'X': x, 'Y': y, 'Width': width, 'Height': height}
+
     def list_running_applications(self):
         return [{"name": name} for name in self.apps]
 

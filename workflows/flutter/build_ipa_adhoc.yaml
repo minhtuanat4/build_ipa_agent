@@ -23,12 +23,4 @@ steps:
   - {id: monitor_distribution_progress, tool: xcode.monitor_distribution_progress}
   - {id: export_ipa_review, tool: upload.export_ipa_review}
   - {id: confirm_ipa_export, tool: upload.confirm_ipa_export}
-  - {id: open_chrome, tool: upload.open_chrome}
-  - {id: navigate_internal_website, tool: upload.navigate_internal_website}
-  - {id: detect_login_interface, tool: upload.detect_login_interface}
-  - {id: enter_login_credentials, tool: upload.enter_login_credentials}
-  - {id: submit_website_login, tool: upload.submit_website_login}
-  - {id: acknowledge_minio_license, tool: upload.acknowledge_minio_license}
-  - {id: open_minio_upload_menu, tool: upload.open_minio_upload_menu}
-  - {id: choose_minio_upload_file, tool: upload.choose_minio_upload_file}
-  - {id: select_ipa_in_chooser, tool: upload.select_ipa_in_chooser}
+  - {id: upload_web_v2, tool: upload.upload_web_v2}

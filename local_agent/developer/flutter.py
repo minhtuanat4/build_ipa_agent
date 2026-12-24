@@ -1,7 +1,6 @@
 """Flutter workflow tools registered into the existing agent runtime."""
 import fcntl
 import hashlib
-import os
 import shutil
 import subprocess
 import time
@@ -22,7 +21,7 @@ def definition(parameters):
     saved_steps = {'export_ipa_review', 'confirm_ipa_export'}
     steps = [step for step in spec['steps'] if (
         (parameters.upload_ipa.status and (parameters.upload_ipa.saved_ipa if step['id'] in saved_steps
-         else parameters.upload_ipa.upload_web)) if step['tool'].startswith('upload.') else
+         else parameters.upload_ipa.upload_web_v2)) if step['tool'].startswith('upload.') else
         parameters.xcode_distribution.status if step['tool'].startswith('xcode.') else
         parameters.build_ipa.status and getattr(parameters.build_ipa, step['id'], True))]
     return Task(name=spec['name'], timeout=7200 if parameters.upload_ipa.status else 5400, max_steps=100,
@@ -41,8 +40,7 @@ class FlutterBuild:
         self.metadata = {'skipped_sections': {name: 'SKIPPED' for name, enabled in (
             ('build_ipa', parameters.build_ipa.status), ('xcode_distribution', parameters.xcode_distribution.status),
             ('saved_ipa', parameters.upload_ipa.status and parameters.upload_ipa.saved_ipa),
-            ('upload_web', parameters.upload_ipa.status and parameters.upload_ipa.upload_web)) if not enabled}}
-        self.upload_credentials = None
+            ('upload_web_v2', parameters.upload_ipa.status and parameters.upload_ipa.upload_web_v2)) if not enabled}}
         self.storage = None
 
     def git(self, *args):
@@ -54,14 +52,6 @@ class FlutterBuild:
     def start(self, context):
         self.context = context
         self.storage = self.agent.reporter.directory/context.session_id/'flutter'
-        if self.parameters.upload_ipa.status and self.parameters.upload_ipa.upload_web and not self.config.execution.dry_run:
-            from .flutter_files import UploadSettings
-            credentials = UploadSettings.model_validate(self.config.flutter_ipa.get('upload_ipa', {}))
-            username = credentials.username.get_secret_value() if credentials.username else os.environ.get(credentials.username_env or '')
-            password = credentials.password.get_secret_value() if credentials.password else os.environ.get(credentials.password_env or '')
-            if not username or not password:
-                raise AgentError('Configure MinIO username and password values or their environment variable references')
-            self.upload_credentials = (username, password)
         if not self.parameters.build_ipa.status:
             if self.parameters.xcode_distribution.status or self.parameters.upload_ipa.status:
                 self.files = FileController(self.parameters, self.storage/'backups')
